@@ -1,0 +1,38 @@
+import { lazy, Suspense } from 'react'
+import { Navigate, Route, Routes } from 'react-router-dom'
+import { AppShell } from './components/AppShell'
+import { WorkspaceProvider } from './context/WorkspaceContext'
+import { sheetDefinitions } from './data/sheets'
+
+const Dashboard = lazy(() => import('./components/Dashboard').then((module) => ({ default: module.Dashboard })))
+const ModulePage = lazy(() => import('./components/ModulePage').then((module) => ({ default: module.ModulePage })))
+const BearingSpecificationPage = lazy(() => import('./components/BearingSpecificationPage').then((module) => ({ default: module.BearingSpecificationPage })))
+
+function App() {
+  return (
+    <WorkspaceProvider>
+      <Suspense fallback={<div className="loading-state">Loading workspace…</div>}>
+        <Routes>
+          <Route element={<AppShell />}>
+            <Route index element={<Dashboard />} />
+            {sheetDefinitions.map((sheet) => (
+              <Route
+                key={sheet.name}
+                path={sheet.path}
+                element={<ModulePage definition={sheet} />}
+              />
+            ))}
+            <Route path="bearing-specification" element={<BearingSpecificationPage />} />
+            <Route path="components" element={<Navigate to="/equipment" replace />} />
+            <Route path="bearings" element={<Navigate to="/bearing-specification" replace />} />
+            <Route path="mappings" element={<Navigate to="/bearing-specification" replace />} />
+            <Route path="reports" element={<ModulePage definition={sheetDefinitions[0]} reports />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Route>
+        </Routes>
+      </Suspense>
+    </WorkspaceProvider>
+  )
+}
+
+export default App
