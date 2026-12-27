@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react'
-import { Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { useMemo } from 'react'
+import { RotateCcw, Trash2 } from 'lucide-react'
 import { formatBearingList, parseBearingList, type BearingListItem } from '../lib/bearingList'
 import { motorBearings } from '../lib/workOrders'
-import { parseQuantity } from '../lib/values'
+import { addBearing, bearingItems } from '../lib/items'
+import { ItemPicker } from './ItemPicker'
 import type { WorkbookData } from '../types'
 
 interface BearingListEditorProps {
@@ -11,24 +12,15 @@ interface BearingListEditorProps {
   /** The stored list. Blank follows the motor's own bearings. */
   value: string
   onChange: (value: string) => void
+  /** Saves a bearing that was not in the app yet. */
+  onAddBearing: (updates: Partial<WorkbookData>, label: string) => void
 }
 
-export function BearingListEditor({ data, equipmentId, value, onChange }: BearingListEditorProps) {
-  const [adding, setAdding] = useState('')
+export function BearingListEditor({ data, equipmentId, value, onChange, onAddBearing }: BearingListEditorProps) {
   const motor = useMemo(() => motorBearings(data, equipmentId), [data, equipmentId])
   const list = parseBearingList(value)
   const items: BearingListItem[] = list.items ?? motor.items
-  const stock = useMemo(() => {
-    const codes = new Map((data.Bearing_Master ?? []).map((row) => [String(row['Bearing ID'] ?? ''), String(row['Bearing Code'] ?? '')]))
-    return (data.Inventory ?? []).map((row) => {
-      const id = String(row['Bearing ID'] ?? '').trim()
-      return {
-        id,
-        code: codes.get(id) || id,
-        free: (parseQuantity(row['Quantity On Hand']) ?? 0) - (parseQuantity(row['Quantity Reserved']) ?? 0),
-      }
-    }).sort((left, right) => left.code.localeCompare(right.code, undefined, { numeric: true }))
-  }, [data.Bearing_Master, data.Inventory])
+  const stock = useMemo(() => bearingItems(data, 'stocked'), [data])
   const stockById = new Map(stock.map((item) => [item.id, item]))
   // Offer bearings of the same basic number first, such as 6308 ZZC3 and 6308 ZZCM for a motor that says 6308 ZZ.
   const basicNumbers = motor.unresolved
@@ -36,11 +28,9 @@ export function BearingListEditor({ data, equipmentId, value, onChange }: Bearin
     .filter((number): number is string => Boolean(number))
   const choices = stock.filter((item) => !items.some((listed) => listed.bearingId === item.id))
   const similar = choices.filter((item) => {
-    const number = item.code.replace(/\s/g, '').match(/^[A-Z]*\d+/i)?.[0].toLowerCase()
+    const number = item.name.replace(/\s/g, '').match(/^[A-Z]*\d+/i)?.[0].toLowerCase()
     return number !== undefined && basicNumbers.includes(number)
   })
-  const others = choices.filter((item) => !similar.includes(item))
-  const option = (item: typeof stock[number]) => <option key={item.id} value={item.id}>{item.code} · {item.free} free</option>
   const update = (next: BearingListItem[]) => onChange(formatBearingList(next))
 
   return (
@@ -53,9 +43,9 @@ export function BearingListEditor({ data, equipmentId, value, onChange }: Bearin
       </div>}
       {items.map((item) => {
         const inStock = stockById.get(item.bearingId)
-        const code = inStock?.code ?? item.bearingId
+        const code = inStock?.name ?? item.bearingId
         return <div className="bearing-list-row" key={item.bearingId}>
-          <span>{code}<small className={!inStock || inStock.free < item.quantity ? 'is-short' : ''}>{inStock ? `${inStock.free} free in stock` : 'No stock record'}</small></span>
+          <span>{code}<small className={!inStock || (inStock.free ?? 0) < item.quantity ? 'is-short' : ''}>{inStock?.detail ?? 'No stock record'}</small></span>
           <input
             type="number" min={1} step={1} required aria-label={`Quantity of ${code}`} value={item.quantity}
             onChange={(event) => {
@@ -68,12 +58,17 @@ export function BearingListEditor({ data, equipmentId, value, onChange }: Bearin
       })}
       {items.length === 0 && <span className="field-hint">{list.items ? 'No bearings will be taken out of stock.' : 'No bearing is listed yet.'}</span>}
       <div className="bearing-list-add">
-        <select aria-label="Bearing to add" value={adding} onChange={(event) => setAdding(event.target.value)}>
-          <option value="">Select a bearing to add</option>
-          {similar.length > 0 && <optgroup label="Similar to the motor data">{similar.map(option)}</optgroup>}
-          {similar.length > 0 ? <optgroup label="All other bearings">{others.map(option)}</optgroup> : others.map(option)}
-        </select>
-        <button type="button" className="button button-muted button-small" disabled={!adding} onClick={() => { update([...items, { bearingId: adding, quantity: 1 }]); setAdding('') }}><Plus size={14} /> Add</button>
+        <ItemPicker
+          label="Bearing to add" noun="bearing" items={choices} suggested={similar} value="" clearOnPick
+          onChange={(id) => { if (id) update([...items, { bearingId: id, quantity: 1 }]) }}
+          onAdd={(item) => {
+            const result = addBearing(data, item)
+            if (!result.updates) return result.error
+            onAddBearing(result.updates, `Bearing “${item.name.trim()}” added`)
+            update([...items, { bearingId: result.id, quantity: 1 }])
+            return ''
+          }}
+        />
         {list.items && <button type="button" className="button button-muted button-small" onClick={() => onChange('')}><RotateCcw size={13} /> Use motor list</button>}
       </div>
     </div>
