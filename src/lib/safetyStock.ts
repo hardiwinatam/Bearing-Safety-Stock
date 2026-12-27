@@ -228,6 +228,14 @@ export function reservedForOrder(transactions: DataRow[], workOrderId: string, b
   }, 0))
 }
 
+/** Bearings that already left stock for a work order. */
+export function issuedForOrder(transactions: DataRow[], workOrderId: string, bearingId: string): number {
+  if (!workOrderId) return 0
+  return transactions.reduce((sum, row) => String(row['Transaction Type'] ?? '') === 'Stock Out'
+    && String(row['Work Order ID'] ?? '').trim() === workOrderId
+    && String(row['Bearing ID'] ?? '').trim() === bearingId ? sum + numeric(row.Quantity) : sum, 0)
+}
+
 export function calculateSafetyStock(
   data: WorkbookData,
   serviceLevel: keyof typeof serviceFactors,
@@ -348,7 +356,7 @@ export function calculateSafetyStock(
       && shutdownInfo(item['Planned Shutdown'], now, horizonEnd)?.inHorizon)
     return {
       order,
-      listed: isOverhaul(order) ? parseBearingList(order['Bearing List']).items : null,
+      listed: parseBearingList(order['Bearing List']).items,
       inHorizon: !planned || planned <= horizonEndDate,
       usesMapping: isOverhaul(order) && isInductionMotor(equipment?.['Equipment Type']),
       waitsForShutdown: isOverhaul(order) && orderClass === 'SDM' && !shutdownConfirmed,
@@ -410,9 +418,11 @@ export function calculateSafetyStock(
           : requiredBearing === bearingCode && requiredBearing
           ? Math.max(0, numeric(order['Required Quantity'])) || mappedQuantity
           : mappedQuantity
-        // Bearings reserved for this order are already taken off the stock position.
+        // Bearings issued or reserved for this order are already taken off the stock position.
+        const orderId = String(order['Work Order ID'] ?? '').trim()
         const quantity = Math.max(0, needed
-          - reservedForOrder(data.Stock_Transactions ?? [], String(order['Work Order ID'] ?? '').trim(), bearingId))
+          - issuedForOrder(data.Stock_Transactions ?? [], orderId, bearingId)
+          - reservedForOrder(data.Stock_Transactions ?? [], orderId, bearingId))
         if (waitsForShutdown) conditionalShutdownDemand += quantity
         else workOrderDemand += quantity
       }

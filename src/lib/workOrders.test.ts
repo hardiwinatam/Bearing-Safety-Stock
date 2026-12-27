@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { emptyWorkbook } from '../data/sheets'
 import { formatBearingList } from './bearingList'
 import { calculateSafetyStock } from './safetyStock'
-import { completeWorkOrder, motorBearings, undoWorkOrderCompletion } from './workOrders'
+import { completeWorkOrder, missingForOrder, motorBearings, syncOrderStock, undoWorkOrderCompletion } from './workOrders'
 import type { DataRow } from '../types'
 
 function completionData(): ReturnType<typeof emptyWorkbook> {
@@ -85,7 +85,7 @@ describe('work order completion', () => {
     const result = completeWorkOrder(data, data.Work_Orders[0] as DataRow, completion)
 
     expect(result.updates).toBeNull()
-    expect(result.error).toContain('would make BRG-1 stock negative')
+    expect(result.error).toContain('Not enough stock: 1 × 6305')
     expect(data.Inventory[0]['Quantity On Hand']).toBe(1)
     expect(data.Spare_Motor[0].Quantity).toBe(2)
     expect(data.Maintenance_History).toHaveLength(0)
@@ -97,7 +97,7 @@ describe('work order completion', () => {
     const result = completeWorkOrder(data, data.Work_Orders[0] as DataRow, completion)
 
     expect(result.updates).toBeNull()
-    expect(result.error).toContain('already has linked history')
+    expect(result.error).toContain('already has linked maintenance history')
   })
 
   it('keeps SDM and Daily completion categories consistent with motor grade', () => {
@@ -173,7 +173,7 @@ describe('work order bearing list', () => {
 })
 
 describe('undo a completed work order', () => {
-  it('puts the bearings, spare motor, reservation, history and schedule back exactly', () => {
+  it('puts the spare motor, history and schedule back, and keeps the bearings out while the order is open', () => {
     const data = completionData()
     data.Overhaul_Schedule[0]['Last Overhaul Year'] = '2022'
     data.Work_Orders[0]['Maintenance Status'] = 'In Progress'
@@ -185,14 +185,16 @@ describe('undo a completed work order', () => {
     const completed = { ...data, ...done.updates } as typeof data
     const undone = undoWorkOrderCompletion(completed, completed.Work_Orders[0])
     expect(undone.error).toBeNull()
-    expect(undone.updates?.Inventory?.map((row) => [row['Quantity On Hand'], row['Quantity Reserved']])).toEqual([[5, 2], [3, 0]])
+    expect(undone.updates?.Inventory?.map((row) => [row['Quantity On Hand'], row['Quantity Reserved']])).toEqual([[3, 0], [2, 0]])
     expect(undone.updates?.Spare_Motor?.[0]).toMatchObject({ Quantity: 1, 'Availability Status': 'Available' })
-    expect(undone.updates?.Stock_Transactions).toEqual(data.Stock_Transactions)
+    expect(undone.updates?.Stock_Transactions?.some((row) => row['Item Type'] === 'Spare Motor')).toBe(false)
     expect(undone.updates?.Maintenance_History).toHaveLength(0)
     expect(undone.updates?.Overhaul_Schedule?.[0]).toMatchObject({ 'Schedule Status': 'Planned', 'Last Overhaul Date': '', 'Last Overhaul Year': '2022' })
     expect(undone.updates?.Work_Orders?.[0]).toMatchObject({ 'Maintenance Status': 'In Progress', 'Actual Date': '' })
     const again = { ...completed, ...undone.updates } as typeof data
-    expect(completeWorkOrder(again, again.Work_Orders[0], { ...completion, spareMotorQuantity: 1 }).error).toBeNull()
+    const twice = completeWorkOrder(again, again.Work_Orders[0], { ...completion, spareMotorQuantity: 1 })
+    expect(twice.error).toBeNull()
+    expect(twice.updates?.Inventory?.map((row) => row['Quantity On Hand'])).toEqual([3, 2])
   })
 
   it('leaves other orders, hand-made transactions and a later changed schedule alone', () => {
@@ -203,8 +205,105 @@ describe('undo a completed work order', () => {
       { 'Transaction ID': 'TXN-WO-11-BRG-1', 'Item Type': 'Bearing', 'Bearing ID': 'BRG-1', 'Transaction Type': 'Stock Out', Quantity: 1, 'Work Order ID': 'WO-11' }]
     completed.Overhaul_Schedule = [{ ...completed.Overhaul_Schedule[0], 'Schedule Status': 'Planned', 'Next Overhaul Date': '2030-01-01' }]
     const { updates } = undoWorkOrderCompletion(completed, completed.Work_Orders[0])
-    expect(updates?.Stock_Transactions?.map((row) => row['Transaction ID'])).toEqual(['TXN-261227-ABCD', 'TXN-WO-11-BRG-1'])
+    expect(updates?.Stock_Transactions?.map((row) => row['Transaction ID'])).toEqual(['TXN-WO-1-BRG-2', 'TXN-WO-1-BRG-1', 'TXN-261227-ABCD', 'TXN-WO-11-BRG-1'])
     expect(updates?.Overhaul_Schedule).toEqual(completed.Overhaul_Schedule)
     expect(undoWorkOrderCompletion(data, data.Work_Orders[0]).error).toContain('Only a completed')
+  })
+})
+
+describe('stock follows a work order', () => {
+  type Book = ReturnType<typeof completionData>
+  const hand = (data: Book) => data.Inventory.map((row) => row['Quantity On Hand'])
+
+  /** Stores the order the way the page does. */
+  function store(data: Book, previous: DataRow | null, next: DataRow | null): { data: Book; short: unknown[] } {
+    const result = syncOrderStock(data, previous, next)
+    expect(result.error).toBeNull()
+    const others = data.Work_Orders.filter((row) => row['Work Order ID'] !== previous?.['Work Order ID'])
+    return { data: { ...data, ...result.updates, Work_Orders: next ? [...others, next] : others } as Book, short: result.short }
+  }
+
+  it('takes the bearings when the order is saved, follows edits, and does not take them again at completion', () => {
+    const start = completionData()
+    const order = start.Work_Orders[0]
+    const created = store({ ...start, Work_Orders: [] }, null, order).data
+    expect(hand(created)).toEqual([3, 2])
+    expect(created.Stock_Transactions.map((row) => [row['Transaction Type'], row['Bearing ID'], row.Quantity, row['Work Order ID']]))
+      .toEqual([['Stock Out', 'BRG-2', 1, 'WO-1'], ['Stock Out', 'BRG-1', 2, 'WO-1']])
+    const edited = { ...order, 'Bearing List': 'BRG-1 x1' }
+    const after = store(created, order, edited).data
+    expect(hand(after)).toEqual([4, 3])
+    expect(after.Stock_Transactions).toHaveLength(1)
+    expect(syncOrderStock(after, edited, { ...edited, Remarks: 'x' }).updates).toEqual({})
+    const done = completeWorkOrder(after, edited, { ...completion, spareMotorId: '' })
+    expect(done.updates?.Inventory?.map((row) => row['Quantity On Hand'])).toEqual([4, 3])
+    expect(done.updates?.Stock_Transactions).toHaveLength(1)
+    const corrected = completeWorkOrder(after, { ...edited, 'Bearing List': 'BRG-1 x3' }, { ...completion, spareMotorId: '' })
+    expect(corrected.updates?.Inventory?.map((row) => row['Quantity On Hand'])).toEqual([2, 3])
+  })
+
+  it('puts the bearings back when the order is cancelled or deleted, and takes them again when it is reopened', () => {
+    const start = completionData()
+    const order = start.Work_Orders[0]
+    const created = store(start, null, order).data
+    const cancelled = { ...order, 'Maintenance Status': 'Cancelled' }
+    const off = store(created, order, cancelled).data
+    expect(hand(off)).toEqual([5, 3])
+    expect(off.Stock_Transactions).toHaveLength(0)
+    expect(hand(store(off, cancelled, order).data)).toEqual([3, 2])
+    expect(hand(store(created, order, null).data)).toEqual([5, 3])
+  })
+
+  it('moves the bearings along when the order gets another number', () => {
+    const start = completionData()
+    const created = store(start, null, start.Work_Orders[0]).data
+    const renamed = store(created, start.Work_Orders[0], { ...start.Work_Orders[0], 'Work Order ID': '4500123' }).data
+    expect(hand(renamed)).toEqual([3, 2])
+    expect(new Set(renamed.Stock_Transactions.map((row) => row['Work Order ID']))).toEqual(new Set(['4500123']))
+  })
+
+  it('takes what is there when stock is short, and the rest after a Stock In', () => {
+    const start = completionData()
+    start.Inventory[0]['Quantity On Hand'] = 1
+    const order = start.Work_Orders[0]
+    const { data, short } = store(start, null, order)
+    expect(hand(data)).toEqual([0, 2])
+    expect(short).toEqual([{ bearingId: 'BRG-1', quantity: 1 }])
+    expect(missingForOrder(data, order)).toEqual(short)
+    data.Inventory = data.Inventory.map((row, index) => index ? row : { ...row, 'Quantity On Hand': 4 })
+    const later = store(data, order, order)
+    expect([hand(later.data), later.short]).toEqual([[3, 2], []])
+  })
+
+  it('counts a Stock Out that was entered by hand for the order', () => {
+    const start = completionData()
+    start.Stock_Transactions = [{ 'Transaction ID': 'TXN-261227-ABCD', 'Item Type': 'Bearing', 'Bearing ID': 'BRG-1', 'Transaction Type': 'Stock Out', Quantity: 2, 'Work Order ID': 'WO-1' }]
+    expect(hand(store(start, null, start.Work_Orders[0]).data)).toEqual([5, 2])
+  })
+
+  it('takes nothing for an inspection unless bearings are listed, and can complete it', () => {
+    const start = completionData()
+    const inspection = { ...start.Work_Orders[0], 'Maintenance Type': 'Inspection' }
+    expect(hand(store(start, null, inspection).data)).toEqual([5, 3])
+    const repair = { ...inspection, 'Maintenance Type': 'Repair', 'Bearing List': 'BRG-2 x1' }
+    const created = store({ ...start, Work_Orders: [] }, null, repair).data
+    expect(hand(created)).toEqual([5, 2])
+    const done = completeWorkOrder(created, repair, { ...completion, spareMotorId: '' })
+    expect(done.error).toBeNull()
+    expect(done.updates?.Overhaul_Schedule?.[0]['Schedule Status']).toBe('Planned')
+    expect(done.updates?.Maintenance_History?.[0]).toMatchObject({ 'Maintenance Type': 'Repair', 'Quantity Replaced': 1 })
+  })
+
+  it('does not count a job twice on the buy list once its bearings are out', () => {
+    const start = completionData()
+    start.Equipment_Master[0]['Motor Grade'] = 'B'
+    start.Inventory[0]['Quantity On Hand'] = 1
+    const now = new Date(2026, 11, 27)
+    const buy = (data: Book) => calculateSafetyStock(data, '95%', now).map((row) => row.netProcurement ?? 0)
+    const order = start.Work_Orders[0]
+    const planned = buy({ ...start, Work_Orders: [] })
+    const created = store({ ...start, Work_Orders: [] }, null, order).data
+    expect(planned.some((quantity) => Number(quantity) > 0)).toBe(true)
+    expect(buy(created)).toEqual(planned)
   })
 })

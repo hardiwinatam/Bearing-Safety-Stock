@@ -1,7 +1,8 @@
-import { formatBearingList, parseBearingList } from './bearingList'
+import { formatBearingList, isOverhaul, parseBearingList, type BearingListItem } from './bearingList'
 import { isInductionMotor, overhaulClassFromMotorGrade } from './equipment'
 import { reconcileStockTransaction } from './inventory'
-import { findScheduleForOrder, reservedForOrder } from './safetyStock'
+import { localDateValue, parseQuantity } from './values'
+import { findScheduleForOrder, issuedForOrder, reservedForOrder } from './safetyStock'
 import type { DataRow, WorkbookData } from '../types'
 
 export interface WorkOrderBearingDemand {
@@ -89,7 +90,8 @@ export function getWorkOrderBearingDemand(
   }
 
   const demandById = new Map<string, WorkOrderBearingDemand>()
-  for (const mapping of data.Bearing_Mapping ?? []) {
+  // Only an overhaul replaces the motor's own bearings by default.
+  for (const mapping of isOverhaul(workOrder) ? data.Bearing_Mapping ?? [] : []) {
     if (String(mapping['Equipment ID'] ?? '') !== equipmentId) continue
     const bearingId = String(mapping['Bearing ID'] ?? '').trim()
     const identification = String(mapping['Identification Status'] ?? '').trim().toLowerCase()
@@ -128,6 +130,7 @@ export function getWorkOrderBearingDemand(
   }
 
   const items = [...demandById.values()].sort((left, right) => left.bearingCode.localeCompare(right.bearingCode))
+  if (!items.length && !isOverhaul(workOrder)) return { items, error: null }
   if (!items.length) return { items, error: 'No mapped bearing stock was found for this motor. Add a bearing mapping before completing the overhaul.' }
   const inventoryIds = new Set((data.Inventory ?? []).map((row) => String(row['Bearing ID'] ?? '').trim()))
   const missingInventory = items.find((item) => !inventoryIds.has(item.bearingId))
@@ -135,6 +138,129 @@ export function getWorkOrderBearingDemand(
     return { items: [], error: `No inventory record is linked to bearing ${missingInventory.bearingCode}. Add its inventory record first.` }
   }
   return { items, error: null }
+}
+
+const isClosedOrder = (order: DataRow): boolean =>
+  ['completed', 'cancelled'].includes(String(order['Maintenance Status'] ?? '').trim().toLowerCase())
+
+/**
+ * The bearings that an order should take out of stock. A blank list means the motor's own bearings for an
+ * overhaul, and none for other work.
+ */
+export function orderBearings(data: WorkbookData, order: DataRow): { items: BearingListItem[]; error: string | null } {
+  const list = parseBearingList(order['Bearing List'])
+  if (list.error || list.items) return { items: list.items ?? [], error: list.error }
+  const demand = getWorkOrderBearingDemand(data, order)
+  const items = demand.error && isOverhaul(order) ? motorBearings(data, String(order['Equipment ID'] ?? '')).items : demand.items
+  return { items: items.map(({ bearingId, quantity }) => ({ bearingId, quantity })), error: null }
+}
+
+/** Bearings of an open order that are not out of stock yet, because there was not enough or it is an older order. */
+export function missingForOrder(data: WorkbookData, order: DataRow): BearingListItem[] {
+  if (isClosedOrder(order)) return []
+  const orderId = String(order['Work Order ID'] ?? '').trim()
+  return orderBearings(data, order).items
+    .map((item) => ({ ...item, quantity: item.quantity - issuedForOrder(data.Stock_Transactions ?? [], orderId, item.bearingId) }))
+    .filter((item) => item.quantity > 0)
+}
+
+export interface OrderStockResult {
+  updates: Partial<WorkbookData> | null
+  error: string | null
+  /** Bearings that could not be taken because there is not enough stock. */
+  short: BearingListItem[]
+}
+
+/**
+ * Makes the stock match a work order: its bearings leave stock while it is open or completed, and return
+ * when it is cancelled or deleted. `previous` is the stored order, `next` the order to be stored.
+ * What is out already for this order is never taken twice.
+ */
+export function syncOrderStock(data: WorkbookData, previous: DataRow | null, next: DataRow | null): OrderStockResult {
+  const failed = (error: string): OrderStockResult => ({ updates: null, error, short: [] })
+  const today = localDateValue()
+  const previousId = String(previous?.['Work Order ID'] ?? '').trim()
+  const orderId = String(next?.['Work Order ID'] ?? '').trim()
+  let inventory = data.Inventory ?? []
+  const automatic = new Map((data.Stock_Transactions ?? [])
+    .filter((row) => previousId && String(row['Work Order ID'] ?? '').trim() === previousId
+      && row['Transaction Type'] === 'Stock Out' && String(row['Bearing ID'] ?? '').trim()
+      && String(row['Transaction ID'] ?? '').startsWith(transactionPrefix(previousId)))
+    .map((row) => [String(row['Bearing ID']).trim(), row]))
+  for (const row of automatic.values()) {
+    const returned = reconcileStockTransaction(inventory, { ...row, 'Storage Location': '' }, null)
+    if (returned.error) return failed(returned.error)
+    inventory = returned.inventory
+  }
+  const replaced = new Set(automatic.values())
+  const kept = (data.Stock_Transactions ?? []).filter((row) => !replaced.has(row))
+  const added: DataRow[] = []
+  const short: BearingListItem[] = []
+
+  if (next && String(next['Maintenance Status'] ?? '').trim().toLowerCase() !== 'cancelled') {
+    const wanted = orderBearings(data, next)
+    if (wanted.error) return failed(wanted.error)
+    const ids = new Set(kept.map((row) => String(row['Transaction ID'] ?? '')))
+    const equipment = (data.Equipment_Master ?? []).find((row) => row['Equipment ID'] === next['Equipment ID'])
+    const codes = new Map((data.Bearing_Master ?? []).map((row) => [String(row['Bearing ID'] ?? ''), String(row['Bearing Code'] ?? '')]))
+    const base = {
+      'Item Type': 'Bearing', 'Spare Motor ID': '', 'Work Order ID': orderId, 'Transaction Date': today, 'Authorized By': '',
+    }
+    // The order takes its bearings now, so a reservation for it is not needed any more.
+    const reservedIds = new Set(kept.filter((row) => String(row['Work Order ID'] ?? '').trim() === orderId)
+      .map((row) => String(row['Bearing ID'] ?? '').trim()).filter(Boolean))
+    for (const bearingId of reservedIds) {
+      const reserved = reservedForOrder(kept, orderId, bearingId)
+      if (reserved <= 0) continue
+      const release: DataRow = {
+        ...base,
+        'Transaction ID': uniqueId('TXN', `${orderId}-${bearingId}-release`, ids),
+        'Bearing ID': bearingId,
+        'Transaction Type': 'Release Reservation',
+        Quantity: reserved,
+        'Storage Location': '',
+        Remarks: `Reservation closed by work order ${orderId}.`,
+      }
+      const released = reconcileStockTransaction(inventory, null, release)
+      if (released.error) return failed(released.error)
+      inventory = released.inventory
+      added.push(release)
+    }
+    for (const { bearingId, quantity } of wanted.items) {
+      const stock = inventory.find((row) => String(row['Bearing ID'] ?? '').trim() === bearingId)
+      if (!stock || !codes.get(bearingId)) {
+        return failed(`Bearing ${codes.get(bearingId) || bearingId} has no stock record. Remove it from the list or add its inventory record first.`)
+      }
+      // A Stock Out that someone entered by hand for this order counts as taken.
+      const needed = quantity - issuedForOrder(kept, orderId, bearingId)
+      if (needed <= 0) continue
+      const free = Math.floor((parseQuantity(stock['Quantity On Hand']) ?? 0) - (parseQuantity(stock['Quantity Reserved']) ?? 0))
+      const taken = Math.min(needed, Math.max(0, free))
+      if (taken < needed) short.push({ bearingId, quantity: needed - taken })
+      if (!taken) continue
+      const earlier = automatic.get(bearingId)
+      const issue: DataRow = {
+        ...base,
+        'Transaction ID': uniqueId('TXN', `${orderId}-${bearingId}`, ids),
+        'Bearing ID': bearingId,
+        'Transaction Type': 'Stock Out',
+        Quantity: taken,
+        'Transaction Date': earlier?.['Transaction Date'] || today,
+        'Storage Location': String(stock['Storage Location'] ?? ''),
+        Remarks: `Bearing issued for ${String(next['Maintenance Type'] || 'Overhaul')} on ${String(equipment?.['Equipment Tag'] || next['Equipment ID'])}.`,
+      }
+      const issued = reconcileStockTransaction(inventory, null, { ...issue, 'Transaction Date': today })
+      if (issued.error) return failed(issued.error)
+      inventory = issued.inventory
+      added.push(issue)
+    }
+  }
+
+  const unchanged = added.length === automatic.size && added.every((row) => {
+    const earlier = automatic.get(String(row['Bearing ID']))
+    return earlier && earlier['Transaction ID'] === row['Transaction ID'] && Number(earlier.Quantity) === row.Quantity
+  })
+  return { updates: unchanged ? {} : { Inventory: inventory, Stock_Transactions: [...kept, ...added] }, error: null, short }
 }
 
 export function availableCompatibleSpareMotors(data: WorkbookData, equipmentId: string): DataRow[] {
@@ -163,16 +289,12 @@ export function completeWorkOrder(
 ): WorkOrderCompletionResult {
   const workOrderId = String(workOrder['Work Order ID'] ?? '').trim()
   const equipmentId = String(workOrder['Equipment ID'] ?? '').trim()
-  const maintenanceType = String(workOrder['Maintenance Type'] ?? '').toLowerCase()
   const status = String(workOrder['Maintenance Status'] ?? '').toLowerCase()
   const equipment = (data.Equipment_Master ?? []).find((row) => String(row['Equipment ID'] ?? '') === equipmentId)
   if (!workOrderId) return { updates: null, error: 'Work Order ID is required.' }
-  if (!maintenanceType.includes('overhaul')) return { updates: null, error: 'Only overhaul work orders can issue mapped overhaul bearings automatically.' }
   if (['completed', 'cancelled'].includes(status)) return { updates: null, error: 'This work order is already completed or cancelled.' }
-  if ((data.Maintenance_History ?? []).some((row) => String(row['Work Order ID'] ?? '').trim() === workOrderId)
-    || (data.Stock_Transactions ?? []).some((row) => String(row['Work Order ID'] ?? '').trim() === workOrderId
-      && !['Reservation', 'Release Reservation'].includes(String(row['Transaction Type'] ?? '')))) {
-    return { updates: null, error: `Work order ${workOrderId} already has linked history or stock transactions. Review those records before processing it again.` }
+  if ((data.Maintenance_History ?? []).some((row) => String(row['Work Order ID'] ?? '').trim() === workOrderId)) {
+    return { updates: null, error: `Work order ${workOrderId} already has linked maintenance history. Review those records before processing it again.` }
   }
   const dateParts = completion.actualDate.match(/^(\d{4})-(\d{2})-(\d{2})$/)
   const actualDate = dateParts
@@ -209,43 +331,22 @@ export function completeWorkOrder(
   }
 
   const existingHistoryIds = new Set((data.Maintenance_History ?? []).map((row) => String(row['History ID'] ?? '')))
-  const existingTransactionIds = new Set((data.Stock_Transactions ?? []).map((row) => String(row['Transaction ID'] ?? '')))
-  // Every reservation for this order is released, also for a bearing that was taken off its list.
-  const reservedIds = new Set((data.Stock_Transactions ?? [])
-    .filter((row) => String(row['Work Order ID'] ?? '').trim() === workOrderId)
-    .map((row) => String(row['Bearing ID'] ?? '').trim()).filter(Boolean))
-  const releases: DataRow[] = [...reservedIds].flatMap((bearingId) => {
-    const reserved = reservedForOrder(data.Stock_Transactions ?? [], workOrderId, bearingId)
-    return reserved > 0 ? [{
-      'Transaction ID': uniqueId('TXN', `${workOrderId}-${bearingId}-release`, existingTransactionIds),
-      'Item Type': 'Bearing',
-      'Bearing ID': bearingId,
-      'Spare Motor ID': '',
-      'Transaction Type': 'Release Reservation',
-      Quantity: reserved,
-      'Work Order ID': workOrderId,
-      'Transaction Date': completion.actualDate,
-      'Storage Location': '',
-      'Authorized By': '',
-      Remarks: `Reservation closed by work order ${workOrderId}.`,
-    }] : []
-  })
-  const transactions: DataRow[] = releases.concat(demand.items.map((item) => ({
-    'Transaction ID': uniqueId('TXN', `${workOrderId}-${item.bearingId}`, existingTransactionIds),
-    'Item Type': 'Bearing',
-    'Bearing ID': item.bearingId,
-    'Spare Motor ID': '',
-    'Transaction Type': 'Stock Out',
-    Quantity: item.quantity,
-    'Work Order ID': workOrderId,
-    'Transaction Date': completion.actualDate,
-    'Storage Location': String((data.Inventory ?? []).find((row) => String(row['Bearing ID'] ?? '') === item.bearingId)?.['Storage Location'] ?? ''),
-    'Authorized By': '',
-    Remarks: `Bearing issued for ${String(workOrder['Maintenance Type'] ?? 'overhaul')} on ${String(equipment?.['Equipment Tag'] || equipmentId)}.`,
-  })))
+  // The bearings left stock when the order was saved. This only takes what is still missing or was changed.
+  const stock = syncOrderStock(data, workOrder, { ...workOrder, 'Bearing List': formatBearingList(demand.items) })
+  if (stock.error || !stock.updates) return { updates: null, error: stock.error }
+  if (stock.short.length) {
+    const codes = new Map(demand.items.map((item) => [item.bearingId, item.bearingCode]))
+    return {
+      updates: null,
+      error: `Not enough stock: ${stock.short.map((item) => `${item.quantity} × ${codes.get(item.bearingId)}`).join(', ')} missing. Record the Stock In first, or change the bearing list. Stock that is reserved for other work does not count.`,
+    }
+  }
+  const inventory = stock.updates.Inventory ?? data.Inventory ?? []
+  let transactions = stock.updates.Stock_Transactions ?? data.Stock_Transactions ?? []
+  let spareMotors = data.Spare_Motor ?? []
   if (spareMotor) {
-    transactions.push({
-      'Transaction ID': uniqueId('TXN', `${workOrderId}-${completion.spareMotorId}`, existingTransactionIds),
+    const transaction: DataRow = {
+      'Transaction ID': uniqueId('TXN', `${workOrderId}-${completion.spareMotorId}`, new Set(transactions.map((row) => String(row['Transaction ID'] ?? '')))),
       'Item Type': 'Spare Motor',
       'Bearing ID': '',
       'Spare Motor ID': completion.spareMotorId,
@@ -256,23 +357,11 @@ export function completeWorkOrder(
       'Storage Location': String(spareMotor['Storage Location'] ?? ''),
       'Authorized By': '',
       Remarks: `Spare motor issued for ${String(equipment?.['Equipment Tag'] || equipmentId)}.`,
-    })
-  }
-
-  let inventory = data.Inventory ?? []
-  let spareMotors = data.Spare_Motor ?? []
-  for (const transaction of transactions) {
-    const reconciliation = reconcileStockTransaction(inventory, null, transaction, spareMotors)
-    if (reconciliation.error) {
-      return {
-        updates: null,
-        error: reconciliation.error.startsWith('Reservation for')
-          ? `${reconciliation.error} Some of this stock is reserved for other work. Release that reservation, or enter this Work Order ID on it.`
-          : reconciliation.error,
-      }
     }
-    inventory = reconciliation.inventory
+    const reconciliation = reconcileStockTransaction(inventory, null, transaction, spareMotors)
+    if (reconciliation.error) return { updates: null, error: reconciliation.error }
     spareMotors = reconciliation.spareMotors
+    transactions = [...transactions, transaction]
   }
 
   const maintenanceHistory = [
@@ -326,7 +415,7 @@ export function completeWorkOrder(
     updates: {
       Work_Orders: workOrders,
       Maintenance_History: maintenanceHistory,
-      Stock_Transactions: [...(data.Stock_Transactions ?? []), ...transactions],
+      Stock_Transactions: transactions,
       Inventory: inventory,
       Spare_Motor: spareMotors,
       Overhaul_Schedule: schedules,
@@ -336,8 +425,8 @@ export function completeWorkOrder(
 }
 
 /**
- * Puts a completed work order back to how it was: its bearings and spare motor return to stock, and its
- * history, stock transactions and schedule completion are removed. The bearing list stays on the order.
+ * Opens a completed work order again: its spare motor returns to stock, and its history and schedule
+ * completion are removed. Its bearings stay out of stock, as for every open order.
  */
 export function undoWorkOrderCompletion(data: WorkbookData, workOrder: DataRow): WorkOrderCompletionResult {
   const workOrderId = String(workOrder['Work Order ID'] ?? '').trim()
@@ -347,11 +436,10 @@ export function undoWorkOrderCompletion(data: WorkbookData, workOrder: DataRow):
   // Records that someone linked to the order by hand have another kind of ID and stay.
   const prefix = transactionPrefix(workOrderId)
   const issued = (data.Stock_Transactions ?? []).filter((row) => String(row['Work Order ID'] ?? '').trim() === workOrderId
-    && String(row['Transaction ID'] ?? '').startsWith(prefix))
+    && row['Item Type'] === 'Spare Motor' && String(row['Transaction ID'] ?? '').startsWith(prefix))
   let inventory = data.Inventory ?? []
   let spareMotors = data.Spare_Motor ?? []
-  // Newest first: the stock must be back before its reservation can be restored.
-  for (const transaction of [...issued].reverse()) {
+  for (const transaction of issued) {
     const reconciliation = reconcileStockTransaction(inventory, transaction, null, spareMotors)
     if (reconciliation.error) return { updates: null, error: reconciliation.error }
     inventory = reconciliation.inventory

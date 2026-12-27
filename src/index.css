@@ -285,6 +285,8 @@ a { color: inherit; text-decoration: none; }
 .register-table td:first-child { color: #31475e; font-weight: 600; }
 .actions-heading { text-align: right; position: sticky; right: 0; background: #f8fafc !important; }
 .row-actions { text-align: right; position: sticky; right: 0; background: #fff; }
+.register-table td.row-actions { max-width: none; }
+@media (max-width: 640px) { .register-table td.row-actions { width: 110px; white-space: normal; } }
 .row-actions button { background: transparent; border: 0; color: #3478c8; font-size: 9px; padding: 4px 6px; }
 .row-actions .complete-action { display: inline-flex; align-items: center; gap: 3px; color: #287653; white-space: nowrap; }
 .row-actions .complete-action:hover { color: #165c3c; text-decoration: underline; }
