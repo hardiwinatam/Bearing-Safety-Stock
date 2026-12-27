@@ -82,6 +82,8 @@ Forms pick bearings, spare motors and equipment by name in a search field (`src/
 
 **Maintenance history** and **Stock transactions** show the newest record first. Only the five latest imported records are on the page, with everything added in the app; the others are left out (`src/lib/recentRows.ts`) but stay in the data and the Excel export, because safety stock counts them.
 
+Pages and Dashboard lists have an area filter with the number of records per area (`src/lib/areas.ts`). The area comes from the motor database; the Overhaul forecast uses the tracker's `Source Area`. Bearings have no area of their own, so there the filter means "used by motors in this area". Spare motors have no usable area.
+
 Each page remembers its search and filters while the browser tab is open (`src/lib/usePageState.ts`), with a notice and a clear button while a search is on.
 
 **Accounts**: people sign in with the team password, a dot and their ID, such as `password.bdw` (`src/lib/accounts.ts`; add a colleague there). `hiddenPages` leaves pages out for one account: BDW has no Overhaul forecast, while its schedules still count in safety stock. The password alone also works; that person types their initials instead. Everyone uses the same team password, so the account says who did something but does not protect anything. The account menu at the top right switches to someone else, and locking the device forgets the account.

@@ -487,4 +487,13 @@ a { color: inherit; text-decoration: none; }
 .overhaul-lists .stock-search input { width: 135px; }
 .overhaul-new { display: inline-flex; align-items: center; gap: 3px; color: #3478c8; font-size: 9px; font-weight: 600; white-space: nowrap; }
 .overhaul-more .link-button { font-size: 10px; }
-@media (max-width: 640px) { .overhaul-lists .panel-heading:has(.stock-search) { flex-wrap: wrap; }.overhaul-lists .stock-search { flex: 1 1 100%; } }
+.area-filter { display: flex; align-items: center; gap: 5px; height: 30px; padding: 0 6px 0 8px; border: 1px solid #e5eaf0; border-radius: 5px; background: white; color: #8b99a7; }
+.area-filter select { min-width: 0; max-width: 150px; height: 100%; border: 0; outline: 0; background: transparent; color: #34495e; font-size: 9px; cursor: pointer; }
+.area-filter:focus-within { border-color: #80a9d0; box-shadow: 0 0 0 2px #2874d01a; }
+.area-filter.is-filtering { border-color: #80a9d0; background: #f2f8ff; }
+.area-filter.is-filtering select { color: #2362a6; font-weight: 650; }
+.stock-alert-toolbar { flex-wrap: wrap; }
+.overhaul-lists .panel-filters { padding: 0 15px 11px; }
+.overhaul-lists .panel-filters .stock-search { flex: 1; }
+.panel-filters { display: flex; flex: 0 0 auto; align-items: center; gap: 7px; }
+@media (max-width: 640px) { .table-tools { flex-wrap: wrap; }.area-filter { flex: 1 1 100%; }.area-filter select { max-width: none; flex: 1; font-size: 11px; }.panel-filters { flex: 1 1 100%; flex-wrap: wrap; }.overhaul-lists .panel-filters .stock-search { flex: 1 1 100%; } }

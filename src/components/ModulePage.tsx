@@ -13,6 +13,8 @@ import { newRecordId } from '../lib/recordId'
 import { reconcileStockTransaction } from '../lib/inventory'
 import { availableCompatibleSpareMotors, completeWorkOrder, getWorkOrderBearingDemand, missingForOrder, orderBearings, syncOrderStock, undoWorkOrderCompletion } from '../lib/workOrders'
 import { cleanInitials, nextWorkOrderId, readInitials, rememberInitials } from '../lib/workOrderId'
+import { AreaFilter } from './AreaFilter'
+import { allAreas, areaFinder, countAreas, inArea, isAreaOfUse, noArea } from '../lib/areas'
 import { SearchField, SearchNotice } from './SearchField'
 import { usePageState } from '../lib/usePageState'
 import { BearingListEditor } from './BearingListEditor'
@@ -151,6 +153,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
   const sheetName = reports ? 'Equipment_Master' : definition.name
   const pageName = reports ? 'reports' : sheetName
   const [query, setQuery] = usePageState(`${pageName}:search`, '')
+  const [savedArea, setArea] = usePageState(`${pageName}:area`, allAreas)
   const [showSourceRegister, setShowSourceRegister] = usePageState(`${pageName}:source`, false)
   const [savedTarget, setTargetEquipment] = usePageState(`${pageName}:target`, 'All equipment')
   const [showOlder, setShowOlder] = usePageState(`${pageName}:older`, false)
@@ -181,9 +184,20 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
     ...(sheetName === 'Spare_Motor' ? {} : { 'Spare Motor ID': new Map((data.Spare_Motor ?? []).map((row) => [String(row['Spare Motor ID'] ?? ''), spareName(row)])) }),
     ...(sheetName === 'Equipment_Master' ? {} : { 'Equipment ID': new Map((data.Equipment_Master ?? []).map((row) => [String(row['Equipment ID'] ?? ''), String(row['Equipment Tag'] || row['Equipment ID'] || '')])) }),
   }), [data.Bearing_Master, data.Spare_Motor, data.Equipment_Master, sheetName])
-  const visibleRows = useMemo(
+  const areasOf = useMemo(() => areaFinder(data, sheetName), [data, sheetName])
+  const foundRows = useMemo(
     () => pageRows.filter((row) => matchesSearch(row, query, itemNames)),
     [pageRows, query, itemNames],
+  )
+  const areaOptions = useMemo(
+    () => areasOf ? countAreas(foundRows.map(areasOf), pageRows.map(areasOf)) : [],
+    [areasOf, foundRows, pageRows],
+  )
+  // The remembered area may be gone after an import.
+  const area = areaOptions.some((option) => option.area === savedArea) ? savedArea : allAreas
+  const visibleRows = useMemo(
+    () => areasOf && area !== allAreas ? foundRows.filter((row) => inArea(areasOf(row), area)) : foundRows,
+    [foundRows, areasOf, area],
   )
   const pageTitle = reports ? 'Reports & exports' : definition.label
   const pageDescription = reports
@@ -483,6 +497,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
     }
     // A search that is still on must not hide the record that was just saved.
     if (!matchesSearch(record, query, itemNames)) setQuery('')
+    if (areasOf && !inArea(areasOf(record), area)) setArea(allAreas)
     setEditing(null)
     setForm({})
     setSuccess(`${editing ? 'Record updated.' : 'Record added.'}${orderStock ? ` ${stockMessage(record, orderStock.short)}` : ''}`)
@@ -652,9 +667,9 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
       {(sheetName !== 'Safety_Stock_Analysis' || showSourceRegister) && <section className="panel table-panel">
         <div className="table-toolbar">
           <div><h2>{reports ? 'Equipment report preview' : `${definition.label} register`}</h2><p>{visibleRows.length} of {pageRows.length} records {dirty && <span className="dirty-inline">· Not exported yet</span>}</p></div>
-          <div className="table-tools"><SearchField value={query} onChange={setQuery} placeholder="Search records..." />{(embedded || sheetName === 'Safety_Stock_Analysis') && !reports && <button className="button button-primary button-small" onClick={() => openCreate()}><Plus size={15} /> Add record</button>}{!reports && <button className="button button-muted button-small" onClick={exportCsv}><ArrowDownToLine size={15} /> CSV</button>}{!reports && <button className="button button-muted button-small" onClick={exportXlsx}><FileSpreadsheet size={15} /> Excel</button>}</div>
+          <div className="table-tools">{areaOptions.some((option) => option.area !== noArea) && <AreaFilter value={area} onChange={setArea} options={areaOptions} total={foundRows.length} />}<SearchField value={query} onChange={setQuery} placeholder="Search records..." />{(embedded || sheetName === 'Safety_Stock_Analysis') && !reports && <button className="button button-primary button-small" onClick={() => openCreate()}><Plus size={15} /> Add record</button>}{!reports && <button className="button button-muted button-small" onClick={exportCsv}><ArrowDownToLine size={15} /> CSV</button>}{!reports && <button className="button button-muted button-small" onClick={exportXlsx}><FileSpreadsheet size={15} /> Excel</button>}</div>
         </div>
-        <SearchNotice query={query} found={visibleRows.length} total={pageRows.length} noun="records" onClear={() => setQuery('')} />
+        <SearchNotice query={query} found={visibleRows.length} total={pageRows.length} noun="records" area={area === allAreas ? '' : area} areaOfUse={isAreaOfUse(sheetName)} onClear={() => { setQuery(''); setArea(allAreas) }} />
         <div className="table-scroll"><table className="data-table register-table"><thead><tr>{shownColumns.map((column) => <th key={column}>{itemNames[column] ? itemLabels[column] : column}</th>)}{!reports && <th className="actions-heading">ACTIONS</th>}</tr></thead>
           <tbody>{visibleRows.map((row, index) => <tr key={String(row[idColumn] ?? index)}>{shownColumns.map((column) => {
             const value = sheetName === 'Work_Orders' && column === 'Bearing List'
@@ -666,7 +681,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
                 || (column === 'Equipment ID' && !row[column] ? display(row['Source Equipment Tag']) : display(row[column]))
             return <td key={column}>{column.includes('Status') ? <span className={`status-pill ${String(row[column] ?? '').toLowerCase().includes('verif') || String(row[column] ?? '').toLowerCase() === 'available' || String(row[column] ?? '').toLowerCase() === 'in service' ? 'status-healthy' : String(row[column] ?? '').toLowerCase().includes('unident') || String(row[column] ?? '').toLowerCase().includes('pending') ? 'status-warning' : 'status-neutral'}`}>{value}</span> : <span title={value}>{value}</span>}</td>
           })}{!reports && <td className="row-actions">{sheetName === 'Work_Orders' && missingForOrder(data, row).length > 0 && <button className="complete-action" onClick={() => takeFromStock(row)}><PackageMinus size={12} /> Take from stock</button>}{sheetName === 'Work_Orders' && isOpenOrder(row) && <button className="complete-action" onClick={() => openCompleteWorkOrder(row)}><Check size={12} /> Complete</button>}{sheetName === 'Work_Orders' && String(row['Maintenance Status'] ?? '').toLowerCase() === 'completed' && <button className="complete-action" onClick={() => undoCompletion(row)}><Undo2 size={12} /> Undo completion</button>}<button onClick={() => openEdit(row)}>Edit</button><button className="delete-action" onClick={() => remove(row)} aria-label={`Delete ${String(row[idColumn] ?? 'record')}`} title="Delete"><Trash2 size={14} /></button></td>}</tr>)}
-          {visibleRows.length === 0 && <tr><td className="empty-table" colSpan={columns.length + (reports ? 0 : 1)}>{query ? 'No matching records found.' : 'No records yet. Add a record or import your workbook.'}</td></tr>}</tbody>
+          {visibleRows.length === 0 && <tr><td className="empty-table" colSpan={columns.length + (reports ? 0 : 1)}>{query || area !== allAreas ? 'No matching records found.' : 'No records yet. Add a record or import your workbook.'}</td></tr>}</tbody>
         </table></div>
         <div className="table-footer"><span>Showing <strong>{visibleRows.length}</strong> records</span>{olderRows.size > 0 && <span>{olderRows.size.toLocaleString('en-US')} {recentPages[sheetName].olderLabel} {showOlder ? 'are shown' : `are kept for ${recentPages[sheetName].keptFor}`} <button className="link-button" onClick={() => setShowOlder(!showOlder)}>{showOlder ? 'Hide' : 'Show'}</button></span>}<span>Changes are saved on this device</span></div>
       </section>}

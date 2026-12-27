@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from 'react'
 import { Calculator, ChevronDown, ChevronRight, Info, RotateCcw, ShieldCheck } from 'lucide-react'
 import { useWorkspace } from '../context/useWorkspace'
+import { bearingAreas, countAreas, inArea, noArea } from '../lib/areas'
 import { SearchField } from './SearchField'
 import { usePageState } from '../lib/usePageState'
 import { calculateSafetyStock, serviceFactors } from '../lib/safetyStock'
@@ -91,19 +92,14 @@ export function SafetyStockPanel() {
       ),
     ]))
   }, [data])
-  const areas = useMemo(() => [...new Set(
-    [...equipmentUsesByBearing.values()].flatMap((uses) =>
-      uses.map((use) => String(use.equipment['Location / Plant Area'] ?? '').trim()).filter(Boolean),
-    ),
-  )].sort((left, right) => left.localeCompare(right)), [equipmentUsesByBearing])
-  // The remembered area may be gone after an import.
-  const areaFilter = areas.includes(savedArea) ? savedArea : 'all'
+  const areasByBearing = useMemo(() => bearingAreas(data), [data])
+  const areasOf = (item: { bearingId: string }) => areasByBearing.get(item.bearingId) ?? []
   const sortedCalculations = [...calculations].sort((left, right) =>
     (right.netProcurement ?? -1) - (left.netProcurement ?? -1)
       || left.bearingCode.localeCompare(right.bearingCode),
   )
   const normalizedSearch = search.trim().toLowerCase()
-  const filteredCalculations = sortedCalculations.filter((item) => {
+  const foundCalculations = sortedCalculations.filter((item) => {
     const equipmentUses = equipmentUsesByBearing.get(item.bearingId) ?? []
     const matchesSearch = !normalizedSearch
       || item.bearingCode.toLowerCase().includes(normalizedSearch)
@@ -122,14 +118,16 @@ export function SafetyStockPanel() {
       || (stockFilter === 'stockout' && item.inventoryKnown && item.inventoryPosition <= 0)
       || (stockFilter === 'healthy' && item.netProcurement === 0)
       || (stockFilter === 'review' && item.netProcurement === null)
-    const matchesArea = areaFilter === 'all'
-      || equipmentUses.some((use) => String(use.equipment['Location / Plant Area'] ?? '').trim() === areaFilter)
     const matchesDemand = demandFilter === 'all'
       || (demandFilter === 'daily' && item.scheduledDailyDemand > 0)
       || (demandFilter === 'sdm' && item.scheduledShutdownDemand + item.conditionalShutdownDemand > 0)
       || (demandFilter === 'grade-review' && item.unclassifiedScheduledDemand > 0)
-    return matchesSearch && matchesStock && matchesArea && matchesDemand
+    return matchesSearch && matchesStock && matchesDemand
   })
+  const areaOptions = countAreas(foundCalculations.map(areasOf), calculations.map(areasOf))
+  // The remembered area may be gone after an import.
+  const areaFilter = areaOptions.some((option) => option.area === savedArea) ? savedArea : 'all'
+  const filteredCalculations = foundCalculations.filter((item) => inArea(areasOf(item), areaFilter))
   const dailyDemand = filteredCalculations.reduce((sum, item) => sum + item.scheduledDailyDemand, 0)
   const shutdownDemand = filteredCalculations.reduce((sum, item) => sum + item.scheduledShutdownDemand, 0)
   const conditionalShutdownDemand = filteredCalculations.reduce((sum, item) => sum + item.conditionalShutdownDemand, 0)
@@ -177,8 +175,8 @@ export function SafetyStockPanel() {
           <option value="review">Perlu review data</option>
         </select></label>
         <label><span>Area motor</span><select className={areaFilter === 'all' ? '' : 'is-filtering'} value={areaFilter} onChange={(event) => setAreaFilter(event.target.value)}>
-          <option value="all">Semua area</option>
-          {areas.map((area) => <option key={area} value={area}>{area}</option>)}
+          <option value="all">Semua area ({foundCalculations.length})</option>
+          {areaOptions.map(({ area, count }) => <option key={area} value={area}>{area === noArea ? 'Tanpa area' : area} ({count})</option>)}
         </select></label>
         <label><span>Demand</span><select className={demandFilter === 'all' ? '' : 'is-filtering'} value={demandFilter} onChange={(event) => setDemandFilter(event.target.value)}>
           <option value="all">Semua demand</option>
@@ -186,7 +184,7 @@ export function SafetyStockPanel() {
           <option value="sdm">SDM</option>
           <option value="grade-review">Grade review</option>
         </select></label>
-        <div className="safety-filter-result" aria-live="polite"><strong>{filteredCalculations.length} / {calculations.length} kode</strong><small>Ringkasan dan tabel mengikuti filter</small></div>
+        <div className="safety-filter-result" aria-live="polite"><strong>{filteredCalculations.length} / {calculations.length} kode</strong><small>{areaFilter === 'all' || areaFilter === noArea ? 'Ringkasan dan tabel mengikuti filter' : `Dipakai motor di ${areaFilter}; stok dan angka untuk semua area`}</small></div>
         <button
           type="button"
           className={`safety-filter-reset ${search || stockFilter !== 'all' || areaFilter !== 'all' || demandFilter !== 'all' ? 'is-filtering' : ''}`}
