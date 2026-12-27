@@ -17,7 +17,7 @@ function book(schedules: DataRow[], history: DataRow[] = [], orders: DataRow[] =
   const ids = [...new Set([...schedules, ...orders].map((row) => String(row['Equipment ID'])))]
   return { ...emptyWorkbook(), Equipment_Master: ids.map((id) => ({ 'Equipment ID': id, 'Equipment Tag': id })), Overhaul_Schedule: schedules, Maintenance_History: history, Work_Orders: orders }
 }
-const list = (items: ReturnType<typeof motorOverhauls>['upcoming']) => items.map((item) => [item.equipment['Equipment ID'], item.dueYear])
+const list = (items: ReturnType<typeof motorOverhauls>) => items.map((item) => [item.equipment['Equipment ID'], item.dueYear])
 
 describe('today\'s overhauls', () => {
   it('has open overhaul orders for today and earlier only', () => {
@@ -32,38 +32,34 @@ describe('today\'s overhauls', () => {
 })
 
 describe('upcoming overhauls', () => {
-  it('uses the tracker\'s next year and separates overdue motors', () => {
-    const { upcoming, overdue } = motorOverhauls(book([
-      schedule('NEXT', '2023', '2027', '4'), schedule('NOW', '2020', '2026', '6'), schedule('FAR', '2024', '2028', '4'),
-      schedule('LATE', '2021', '2025', '4'), schedule('GONE', '2020', '2026', '6', { 'Schedule Status': 'Cancelled' }),
-    ]), today)
-    expect(list(upcoming)).toEqual([['NOW', 2026], ['NEXT', 2027]])
-    expect(list(overdue)).toEqual([['LATE', 2025]])
+  it('lists 2027 and later, nearest first', () => {
+    expect(list(motorOverhauls(book([
+      schedule('FAR', '2024', '2030', '6'), schedule('NEXT', '2023', '2027', '4'), schedule('NOW', '2020', '2026', '6'),
+      schedule('LATE', '2021', '2025', '4'), schedule('GONE', '2021', '2027', '6', { 'Schedule Status': 'Cancelled' }),
+    ]), today))).toEqual([['NEXT', 2027], ['FAR', 2030]])
   })
 
   it('counts on from the last overhaul in the history, and never invents an interval', () => {
-    const { upcoming, overdue } = motorOverhauls(book(
+    const upcoming = motorOverhauls(book(
       [schedule('REDONE', '2018', '2022', '2'), schedule('BREAKDOWN', '2018', '2022', 'BM'), schedule('UNKNOWN', '2020', '', '')],
       [done('REDONE', '2025'), done('BREAKDOWN', '2025')],
     ), today)
     expect(list(upcoming)).toEqual([['REDONE', 2027]])
-    expect(overdue).toEqual([])
   })
 
   it('moves on when an overhaul is completed in the app, even before the planned year', () => {
     const inApp = done('A', '2026', { 'Maintenance Date': '2026-12-20', 'History Source': 'Work Order' })
-    const due = (cycle: string) => list(motorOverhauls(book([schedule('A', '2026', '2027', cycle, { 'Schedule Status': 'Completed' })], [inApp]), today).upcoming)
+    const due = (cycle: string) => list(motorOverhauls(book([schedule('A', '2026', '2027', cycle, { 'Schedule Status': 'Completed' })], [inApp]), today))
     expect(due('1')).toEqual([['A', 2027]])
-    expect(due('4')).toEqual([])
+    expect(due('4')).toEqual([['A', 2030]])
     expect(due('')).toEqual([])
   })
 
   it('puts motors with a later order first, and leaves today\'s to the other list', () => {
-    const { upcoming, overdue } = motorOverhauls(book(
-      [schedule('A', '2020', '2026', '6'), schedule('B', '2021', '2025', '4'), schedule('C', '2020', '2026', '6')], [],
+    const upcoming = motorOverhauls(book(
+      [schedule('A', '2023', '2027', '4'), schedule('B', '2021', '2025', '4'), schedule('C', '2023', '2027', '4')], [],
       [order('W1', 'B', '2027-02-01'), order('W2', 'FAR', '2027-01-05'), order('W3', 'C', today)],
     ), today)
     expect(upcoming.map((item) => [item.equipment['Equipment ID'], item.order?.['Work Order ID']])).toEqual([['FAR', 'W2'], ['B', 'W1'], ['A', undefined]])
-    expect(overdue).toEqual([])
   })
 })

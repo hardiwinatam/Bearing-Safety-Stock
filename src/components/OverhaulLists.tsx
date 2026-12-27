@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { ArrowRight, CalendarClock, ClipboardList, Plus, Wrench } from 'lucide-react'
 import { useWorkspace } from '../context/useWorkspace'
 import { isInductionMotor } from '../lib/equipment'
-import { daysText, motorOverhauls, todaysOverhauls, type MotorOverhaul, type TodayOverhaul } from '../lib/upcomingOverhauls'
+import { daysText, firstListedYear, motorOverhauls, todaysOverhauls, type MotorOverhaul, type TodayOverhaul } from '../lib/upcomingOverhauls'
 import { exactDate } from '../lib/safetyStock'
 import { usePageState } from '../lib/usePageState'
 import { localDateValue } from '../lib/values'
@@ -12,7 +12,6 @@ import type { DataRow } from '../types'
 import type { OrderRequest } from './ModulePage'
 import { SearchField } from './SearchField'
 
-type Tab = 'upcoming' | 'overdue'
 const pageSize = 6
 
 const text = (value: unknown): string => String(value ?? '').trim()
@@ -28,20 +27,18 @@ function placeOf(motor?: DataRow): string {
 /** Today's overhauls from the work orders, and the next ones worked out from the maintenance history. */
 export function OverhaulLists() {
   const { data } = useWorkspace()
-  const [tab, setTab] = usePageState<Tab>('dashboard:overhauls', 'upcoming')
   const [search, setSearch] = usePageState('dashboard:overhaul-search', '')
   const [limit, setLimit] = useState(pageSize)
   const today = localDateValue()
   const now = useMemo(() => todaysOverhauls(data, today), [data, today])
-  const lists = useMemo(() => motorOverhauls(data, today), [data, today])
+  const upcoming = useMemo(() => motorOverhauls(data, today), [data, today])
   const equipment = useMemo(
     () => new Map((data.Equipment_Master ?? []).map((row) => [text(row['Equipment ID']), row])),
     [data.Equipment_Master],
   )
   const wanted = search.trim().toLowerCase()
-  const found = lists[tab].filter(({ equipment: motor, order }) =>
-    `${text(motor['Equipment Tag'])} ${placeOf(motor)} ${text(order?.['Work Order ID'])}`.toLowerCase().includes(wanted))
-  const thisYear = Number(today.slice(0, 4))
+  const found = upcoming.filter(({ equipment: motor, order, dueYear }) =>
+    `${text(motor['Equipment Tag'])} ${placeOf(motor)} ${text(order?.['Work Order ID'])} ${dueYear ?? ''}`.toLowerCase().includes(wanted))
 
   function todayRow({ order, date }: TodayOverhaul) {
     const id = text(order['Work Order ID'])
@@ -77,11 +74,6 @@ export function OverhaulLists() {
       : <div className="overhaul-row">{content}</div>}</li>
   }
 
-  function choose(next: Tab) {
-    setTab(next)
-    setLimit(pageSize)
-  }
-
   const newToday: OrderRequest = { newOrderDate: today }
   return <div className="overhaul-lists">
     <section className="panel" aria-label="Project overhaul hari ini">
@@ -93,14 +85,8 @@ export function OverhaulLists() {
     </section>
     <section className="panel" aria-label="Overhaul mendatang">
       <div className="panel-heading stock-panel-heading">
-        <div><h2><CalendarClock size={15} /> Overhaul mendatang</h2><p>Dihitung dari maintenance history dan cycle setiap motor.</p></div>
-      </div>
-      <div className="stock-alert-toolbar">
-        <div className="stock-alert-tabs">
-          <button className={tab === 'upcoming' ? 'active' : ''} aria-pressed={tab === 'upcoming'} onClick={() => choose('upcoming')}>{thisYear}–{thisYear + 1}<b>{lists.upcoming.length}</b></button>
-          <button className={tab === 'overdue' ? 'active' : ''} aria-pressed={tab === 'overdue'} onClick={() => choose('overdue')}>Terlambat<b>{lists.overdue.length}</b></button>
-        </div>
-        <SearchField className="stock-search" iconSize={14} value={search} onChange={setSearch} placeholder="Cari motor" />
+        <div><h2><CalendarClock size={15} /> Overhaul mendatang <b>{upcoming.length}</b></h2><p>Jatuh tempo mulai {firstListedYear}, dihitung dari maintenance history dan cycle setiap motor.</p></div>
+        <SearchField className="stock-search" iconSize={14} value={search} onChange={setSearch} placeholder="Cari motor atau tahun" />
       </div>
       {found.length ? <ul>{found.slice(0, limit).map(motorRow)}</ul>
         : <div className="overhaul-empty"><ClipboardList size={18} /> {wanted ? 'Tidak ada motor yang cocok.' : 'Tidak ada overhaul di daftar ini.'}</div>}

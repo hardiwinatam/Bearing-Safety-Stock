@@ -45,6 +45,9 @@ export interface TodayOverhaul {
   date: string
 }
 
+/** The upcoming list starts here. The section asked to leave earlier due years out. */
+export const firstListedYear = 2027
+
 /** Open overhaul work orders planned for today or earlier, the one waiting longest first. */
 export function todaysOverhauls(data: WorkbookData, today: string): TodayOverhaul[] {
   return (data.Work_Orders ?? [])
@@ -66,12 +69,12 @@ export function daysText(date: string | null, today: string): string {
 }
 
 /**
- * Works out from the maintenance history which motors are due for an overhaul: `overdue` before this year,
- * `upcoming` this year and next. Motors without an interval and demolished motors are left out. A motor with
- * an open work order for a later day is first in `upcoming`; one with an order for today or earlier is left
- * out, because it is in today's list.
+ * Works out from the maintenance history which motors are due for an overhaul in `firstListedYear` or later,
+ * nearest first. Motors without an interval and demolished motors are left out. A motor with an open work order
+ * for a later day comes first, whatever its due year; one with an order for today or earlier is left out,
+ * because it is in today's list.
  */
-export function motorOverhauls(data: WorkbookData, today: string): { upcoming: MotorOverhaul[]; overdue: MotorOverhaul[] } {
+export function motorOverhauls(data: WorkbookData, today: string): MotorOverhaul[] {
   const thisYear = Number(today.slice(0, 4))
   const equipmentById = new Map((data.Equipment_Master ?? []).map((row) => [text(row['Equipment ID']), row]))
   const last = new Map<string, LastOverhaul>()
@@ -103,7 +106,6 @@ export function motorOverhauls(data: WorkbookData, today: string): { upcoming: M
   }
 
   const upcoming: MotorOverhaul[] = []
-  const overdue: MotorOverhaul[] = []
   for (const [id, equipment] of equipmentById) {
     const order = orders.get(id) ?? null
     const demolished = text(equipment['Operating Status']).toLowerCase() === 'demolished'
@@ -120,18 +122,13 @@ export function motorOverhauls(data: WorkbookData, today: string): { upcoming: M
       equipment, order, lastYear: known.any, dueYear: next?.due?.year ?? null, dueDate: next?.due?.date ?? null,
       overhaulClass: text((next?.schedule ?? all[0])?.['Overhaul Class']) || 'Grade review',
     }
-    if (order) upcoming.push(item)
-    else if (item.dueDate ? item.dueDate < today : (item.dueYear ?? 0) < thisYear) overdue.push(item)
-    else if ((item.dueYear ?? 0) <= thisYear + 1) upcoming.push(item)
+    if (order || (item.dueYear ?? 0) >= firstListedYear) upcoming.push(item)
   }
 
   const dueKey = (item: MotorOverhaul) => item.dueDate ?? `${item.dueYear}-12-31`
   const byDue = (left: MotorOverhaul, right: MotorOverhaul) => dueKey(left).localeCompare(dueKey(right))
     || text(left.equipment['Equipment Tag']).localeCompare(text(right.equipment['Equipment Tag']), 'en', { numeric: true })
   const orderKey = (item: MotorOverhaul) => exactDate(item.order?.['Planned Date']) ?? '9999'
-  upcoming.sort((left, right) => Number(Boolean(right.order)) - Number(Boolean(left.order))
+  return upcoming.sort((left, right) => Number(Boolean(right.order)) - Number(Boolean(left.order))
     || (left.order && right.order ? orderKey(left).localeCompare(orderKey(right)) : 0) || byDue(left, right))
-  // The most recent ones first: years-old ones mostly need a check of the tracker.
-  overdue.sort((left, right) => (right.dueYear ?? 0) - (left.dueYear ?? 0) || byDue(left, right))
-  return { upcoming, overdue }
 }

@@ -483,6 +483,8 @@ a { color: inherit; text-decoration: none; }
 .overhaul-empty { display: flex; align-items: center; gap: 8px; padding: 16px 15px; border-top: 1px solid #edf0f3; color: #7e8d9b; font-size: 10px; }
 .overhaul-more { padding: 10px 15px; border-top: 1px solid #edf0f3; font-size: 10px; }
 @media (max-width: 1000px) { .overhaul-lists { grid-template-columns: 1fr; } }
-.overhaul-lists .stock-alert-toolbar { flex-wrap: wrap; }
+.overhaul-lists .stock-search { flex: 0 0 auto; min-width: 175px; }
+.overhaul-lists .stock-search input { width: 135px; }
 .overhaul-new { display: inline-flex; align-items: center; gap: 3px; color: #3478c8; font-size: 9px; font-weight: 600; white-space: nowrap; }
 .overhaul-more .link-button { font-size: 10px; }
+@media (max-width: 640px) { .overhaul-lists .panel-heading:has(.stock-search) { flex-wrap: wrap; }.overhaul-lists .stock-search { flex: 1 1 100%; } }
