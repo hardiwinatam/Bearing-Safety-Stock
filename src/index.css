@@ -28,9 +28,13 @@ a { color: inherit; text-decoration: none; }
 .app-shell { min-height: 100vh; display: flex; }
 .sidebar { width: 244px; flex: 0 0 244px; background: var(--navy); color: #d7e2ee; min-height: 100vh; padding: 21px 13px 15px; display: flex; flex-direction: column; position: fixed; inset: 0 auto 0 0; z-index: 20; overflow-y: auto; }
 .brand { display: flex; align-items: center; gap: 11px; height: 45px; margin: 1px 9px 31px; }
+a.brand { border-radius: 10px; text-decoration: none; }
+a.brand:hover .brand-mark { background: #4390e4; }
+a.brand:focus-visible { outline: 2px solid #7db4ee; outline-offset: 5px; }
+.brand-name { display: block; }
 .brand-mark { width: 35px; height: 35px; display: grid; place-items: center; background: #2f7dd3; color: white; border-radius: 10px; box-shadow: 0 5px 14px #06192d55; }
 .brand strong { display: block; font-size: 15px; color: white; line-height: 1.15; letter-spacing: .3px; }
-.brand span { display: block; color: #91a6ba; font-size: 8px; letter-spacing: 1.15px; font-weight: 700; margin-top: 4px; }
+.brand small { display: block; color: #91a6ba; font-size: 8px; letter-spacing: 1.15px; font-weight: 700; margin-top: 4px; }
 .sidebar-label { color: #849ab0; padding: 0 12px; font-size: 9px; font-weight: 750; letter-spacing: 1.25px; margin: 0 0 8px; }
 .section-label { margin-top: 23px; }
 .nav-link { height: 37px; flex-shrink: 0; display: flex; align-items: center; gap: 12px; border-radius: 7px; color: #b6c6d6; padding: 0 12px; margin: 1px 0; font-size: 11px; font-weight: 550; transition: background .16s, color .16s; }
@@ -46,6 +50,8 @@ a { color: inherit; text-decoration: none; }
 .main-column { min-width: 0; width: calc(100% - 244px); margin-left: 244px; }
 .topbar { height: 61px; background: #fff; border-bottom: 1px solid #e8edf2; padding: 0 31px; display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 10; }
 .breadcrumbs { display: flex; align-items: center; gap: 10px; color: #8290a0; font-size: 11px; }
+.breadcrumbs a { color: inherit; text-decoration: none; }
+.breadcrumbs a:hover, .breadcrumbs a:focus-visible { color: #2874d0; text-decoration: underline; }
 .breadcrumbs strong { color: #23364a; font-size: 11px; font-weight: 650; }
 .crumb-slash { color: #c1cbd5; }
 .top-actions { display: flex; align-items: center; gap: 20px; }

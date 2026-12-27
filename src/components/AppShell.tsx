@@ -142,6 +142,10 @@ export function AppShell() {
     }
   }
 
+  function openDashboard() {
+    setMobileOpen(false)
+    window.scrollTo(0, 0)
+  }
   const menuLink = (to: string, label: string, Icon: LucideIcon) => <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={() => setMobileOpen(false)}>
     <Icon size={17} /> <span>{label}</span>
   </NavLink>
@@ -149,10 +153,10 @@ export function AppShell() {
 
   const nav = (
     <>
-      <div className="brand">
-        <div className="brand-mark"><Activity size={20} /></div>
-        <div><strong>MCCI</strong><span>BEARING MANAGEMENT</span></div>
-      </div>
+      <Link className="brand" to="/" onClick={openDashboard} title="Open the Dashboard" aria-label="MCCI Bearing Management, open the Dashboard">
+        <span className="brand-mark"><Activity size={20} /></span>
+        <span className="brand-name"><strong>MCCI</strong><small>BEARING MANAGEMENT</small></span>
+      </Link>
       <div className="sidebar-label">WORKSPACE</div>
       {menuLink('/', 'Dashboard', LayoutDashboard)}
       <div className="sidebar-label section-label">MASTER DATA</div>
@@ -185,7 +189,7 @@ export function AppShell() {
       <div className="main-column">
         <header className="topbar">
           <button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMobileOpen(true)}><Menu size={20} /></button>
-          <div className="breadcrumbs"><span>Electrical Section</span><span className="crumb-slash">/</span><strong>{activeDefinition?.label ?? otherPages[location.pathname] ?? 'Dashboard'}</strong></div>
+          <div className="breadcrumbs"><Link to="/" onClick={openDashboard} title="Open the Dashboard">Electrical Section</Link><span className="crumb-slash">/</span><strong>{activeDefinition?.label ?? otherPages[location.pathname] ?? 'Dashboard'}</strong></div>
           <div className="top-actions">
             <div className="sync-status">
               <span className={`status-dot ${edited || !builtInVersion ? 'status-local' : ''}`} />
