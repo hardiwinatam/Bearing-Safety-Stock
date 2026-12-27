@@ -9,6 +9,7 @@ import { validateRows, validateWorkOrderRename } from '../lib/validation'
 import { localDateValue, sameRow } from '../lib/values'
 import { reconcileStockTransaction } from '../lib/inventory'
 import { availableCompatibleSpareMotors, completeWorkOrder, getWorkOrderBearingDemand } from '../lib/workOrders'
+import { cleanInitials, nextWorkOrderId, readInitials, rememberInitials } from '../lib/workOrderId'
 import { BearingListEditor } from './BearingListEditor'
 import { SafetyStockPanel } from './SafetyStockPanel'
 import type { DataRow, SheetDefinition } from '../types'
@@ -124,6 +125,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
   const [query, setQuery] = useState('')
   const [editing, setEditing] = useState<DataRow | null>(null)
   const [form, setForm] = useState<DataRow>({})
+  const [initials, setInitials] = useState(readInitials)
   const [completingWorkOrder, setCompletingWorkOrder] = useState<DataRow | null>(null)
   const [completionDate, setCompletionDate] = useState('')
   const [completionCategory, setCompletionCategory] = useState('')
@@ -222,10 +224,22 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
     return optionsFor(column)
   }
 
+  function changeInitials(value: string) {
+    const next = cleanInitials(value)
+    setInitials(next)
+    rememberInitials(next)
+    setForm((current) => {
+      // A number that someone typed, such as an official MCCI number, stays as it is.
+      const isAutomatic = !current['Work Order ID'] || current['Work Order ID'] === nextWorkOrderId(data, initials)
+      return isAutomatic ? { ...current, 'Work Order ID': nextWorkOrderId(data, next) } : current
+    })
+  }
+
   function openCreate() {
     setEditing(null)
     const newForm = makeRecord(columns, idColumn, newRecordId(sheetName, new Set(rows.map((row) => String(row[idColumn] ?? '')))))
     if (sheetName === 'Work_Orders') {
+      newForm['Work Order ID'] = nextWorkOrderId(data, initials)
       newForm['Maintenance Type'] = 'Overhaul'
       newForm['Maintenance Status'] = 'Planned'
       newForm['Maintenance Category'] = ''
@@ -474,7 +488,11 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
       {editing !== null || (form && Object.keys(form).length > 0) ? (Object.keys(form).length > 0 && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setForm({}); setEditing(null) } }}>
         <form className="record-modal" onSubmit={save}>
           <div className="modal-header"><div><span className="eyebrow">{editing ? 'UPDATE RECORD' : sheetName === 'Work_Orders' ? 'NEW WORK ORDER' : 'NEW ENTRY'}</span><h2>{editing ? `Edit ${definition.label.toLowerCase()}` : sheetName === 'Work_Orders' ? 'Create overhaul work order' : `Add ${definition.label.toLowerCase()}`}</h2></div><button type="button" className="icon-button light" onClick={() => { setForm({}); setEditing(null) }} aria-label="Close"><X size={18} /></button></div>
-          <div className="form-grid">{formColumns.map((column) => {
+          <div className="form-grid">{sheetName === 'Work_Orders' && !editing && <label className="form-field">
+            <span>Your initials{!form['Work Order ID'] && <i>*</i>}</span>
+            <input required={!form['Work Order ID']} value={initials} onChange={(event) => changeInitials(event.target.value)} placeholder="For example KN" autoComplete="off" />
+            <small className="field-hint">Used in the work order number and remembered on this device.</small>
+          </label>}{formColumns.map((column) => {
             const options = linkedOptions(column)
             const required = column === idColumn
               || (sheetName === 'Work_Orders' && ['Equipment ID', 'Maintenance Category', 'Maintenance Type', 'Planned Date'].includes(column))
