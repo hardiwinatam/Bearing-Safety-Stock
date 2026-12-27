@@ -13,7 +13,7 @@ import { reconcileStockTransaction } from '../lib/inventory'
 import { availableCompatibleSpareMotors, completeWorkOrder, getWorkOrderBearingDemand, undoWorkOrderCompletion } from '../lib/workOrders'
 import { cleanInitials, nextWorkOrderId, readInitials, rememberInitials } from '../lib/workOrderId'
 import { BearingListEditor } from './BearingListEditor'
-import { newestFirst, olderTrackerRows } from '../lib/history'
+import { newestFirst, olderImportedRows, recentPages } from '../lib/recentRows'
 import { ItemPicker } from './ItemPicker'
 import { SafetyStockPanel } from './SafetyStockPanel'
 import type { DataRow, SheetDefinition } from '../types'
@@ -126,7 +126,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
   const [completionSpareMotorQuantity, setCompletionSpareMotorQuantity] = useState(1)
   const [showSourceRegister, setShowSourceRegister] = useState(false)
   const [targetEquipment, setTargetEquipment] = useState('All equipment')
-  const [showOlderHistory, setShowOlderHistory] = useState(false)
+  const [showOlder, setShowOlder] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const sheetName = reports ? 'Equipment_Master' : definition.name
@@ -135,10 +135,11 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
   const idColumn = idColumnBySheet[sheetName as keyof typeof idColumnBySheet]
   // Only the app reads this column, when a completion is undone.
   const shownColumns = columns.filter((column) => column !== 'Before Completion')
-  const olderHistory = useMemo(() => sheetName === 'Maintenance_History' ? olderTrackerRows(rows) : new Set<DataRow>(), [rows, sheetName])
+  const olderRows = useMemo(() => olderImportedRows(sheetName, rows), [rows, sheetName])
   /** The rows that belong on this page, in the order that it shows them. */
-  const pageRows = useMemo(() => sheetName !== 'Maintenance_History' ? rows
-    : newestFirst(showOlderHistory ? rows : rows.filter((row) => !olderHistory.has(row))), [rows, sheetName, showOlderHistory, olderHistory])
+  const pageRows = useMemo(() =>
+    newestFirst(sheetName, showOlder || !olderRows.size ? rows : rows.filter((row) => !olderRows.has(row))),
+  [rows, sheetName, showOlder, olderRows])
   const itemNames = useMemo<Record<string, Map<string, string>>>(() => ({
     ...(sheetName === 'Bearing_Master' ? {} : { 'Bearing ID': new Map((data.Bearing_Master ?? []).map((row) => [String(row['Bearing ID'] ?? ''), bearingName(row)])) }),
     ...(sheetName === 'Spare_Motor' ? {} : { 'Spare Motor ID': new Map((data.Spare_Motor ?? []).map((row) => [String(row['Spare Motor ID'] ?? ''), spareName(row)])) }),
@@ -542,7 +543,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
           })}{!reports && <td className="row-actions">{sheetName === 'Work_Orders' && String(row['Maintenance Type'] ?? '').toLowerCase().includes('overhaul') && !['completed', 'cancelled'].includes(String(row['Maintenance Status'] ?? '').toLowerCase()) && <button className="complete-action" onClick={() => openCompleteWorkOrder(row)}><Check size={12} /> Complete & issue</button>}{sheetName === 'Work_Orders' && isOverhaul(row) && String(row['Maintenance Status'] ?? '').toLowerCase() === 'completed' && <button className="complete-action" onClick={() => undoCompletion(row)}><Undo2 size={12} /> Undo completion</button>}<button onClick={() => openEdit(row)}>Edit</button><button className="delete-action" onClick={() => remove(row)} aria-label={`Delete ${String(row[idColumn] ?? 'record')}`} title="Delete"><Trash2 size={14} /></button></td>}</tr>)}
           {visibleRows.length === 0 && <tr><td className="empty-table" colSpan={columns.length + (reports ? 0 : 1)}>{query ? 'No matching records found.' : 'No records yet. Add a record or import your workbook.'}</td></tr>}</tbody>
         </table></div>
-        <div className="table-footer"><span>Showing <strong>{visibleRows.length}</strong> records</span>{olderHistory.size > 0 && <span>{olderHistory.size.toLocaleString('en-US')} older overhauls {showOlderHistory ? 'are shown' : 'are kept for the stock calculation'} <button className="link-button" onClick={() => setShowOlderHistory((shown) => !shown)}>{showOlderHistory ? 'Hide' : 'Show'}</button></span>}<span>Changes are saved on this device</span></div>
+        <div className="table-footer"><span>Showing <strong>{visibleRows.length}</strong> records</span>{olderRows.size > 0 && <span>{olderRows.size.toLocaleString('en-US')} {recentPages[sheetName].olderLabel} {showOlder ? 'are shown' : `are kept for ${recentPages[sheetName].keptFor}`} <button className="link-button" onClick={() => setShowOlder((shown) => !shown)}>{showOlder ? 'Hide' : 'Show'}</button></span>}<span>Changes are saved on this device</span></div>
       </section>}
       {!reports && <div className="module-rule"><ArrowLeftRight size={16} /><span>{sheetName === 'Work_Orders' ? 'Create an overhaul order with its motor and planned date. When finished, choose Complete & issue to create linked history and bearing/spare-motor stock transactions in one save. Exactly the bearings in the order\'s list are taken out of stock; you can remove or add bearings until then. Any spare motor issued must be approved as compatible. Undo completion puts everything back in stock.' : sheetName === 'Overhaul_Schedule' ? 'Daily overhauls follow their year/date schedule. SDM demand stays conditional until a plant shutdown is planned; enter a year (YYYY) or exact date in Planned Shutdown.' : sheetName === 'Bearing_Mapping' ? 'Identified bearing links contribute to forecasts even while verification is pending; verify them before procurement.' : sheetName === 'Stock_Transactions' ? 'Transactions can move Bearing or Spare Motor stock in/out. Stock In is taken off the open order quantity first; use a Stock Adjustment for returned stock. Stock availability is checked before saving; signed adjustments require an Authorized By entry.' : sheetName === 'Spare_Compatibility' ? 'Spare recommendations require an approved compatibility assessment across electrical and mechanical factors.' : 'Changes stay on this device until you export the workbook.'}</span></div>}
       {editing !== null || (form && Object.keys(form).length > 0) ? (Object.keys(form).length > 0 && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setForm({}); setEditing(null) } }}>
