@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
   Activity, AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpFromLine, Bell, Boxes, Cable, CalendarClock,
-  ChartNoAxesCombined, CircleDot, ClipboardList, FileSpreadsheet,
+  ChartNoAxesCombined, CircleDot, ClipboardList, Clock, FileSpreadsheet,
   Factory, GitBranch, History, LayoutDashboard, LockKeyhole, Menu, ScanSearch, Settings,
   ShieldCheck, Undo2, X,
 } from 'lucide-react'
@@ -164,6 +164,9 @@ export function AppShell() {
           <Icon size={17} /> <span>{definition.label}</span>
         </NavLink>
       })}
+      <NavLink to="/clock-history" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={() => setMobileOpen(false)}>
+        <Clock size={17} /> <span>Clock history</span>
+      </NavLink>
       <div className="sidebar-label section-label">ANALYSIS</div>
       {analysis.map((definition) => {
         const Icon = iconMap[definition.icon] ?? Settings
@@ -191,7 +194,7 @@ export function AppShell() {
       <div className="main-column">
         <header className="topbar">
           <button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMobileOpen(true)}><Menu size={20} /></button>
-          <div className="breadcrumbs"><span>Electrical Section</span><span className="crumb-slash">/</span><strong>{activeDefinition?.label ?? (location.pathname === '/bearing-specification' ? 'Bearing Specification' : location.pathname === '/reports' ? 'Reports' : 'Dashboard')}</strong></div>
+          <div className="breadcrumbs"><span>Electrical Section</span><span className="crumb-slash">/</span><strong>{activeDefinition?.label ?? (location.pathname === '/bearing-specification' ? 'Bearing Specification' : location.pathname === '/clock-history' ? 'Clock history' : location.pathname === '/reports' ? 'Reports' : 'Dashboard')}</strong></div>
           <div className="top-actions">
             <div className="sync-status">
               <span className={`status-dot ${edited || !builtInVersion ? 'status-local' : ''}`} />

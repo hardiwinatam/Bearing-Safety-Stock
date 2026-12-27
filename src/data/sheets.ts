@@ -7,8 +7,8 @@ export const columnsBySheet: Record<SheetName, string[]> = {
   Bearing_Mapping: ['Mapping ID', 'Equipment ID', 'Bearing ID', 'Bearing Position', 'Quantity per Position', 'Identification Status', 'Verification Status', 'Source of Information', 'Verified By', 'Verification Date', 'Remarks'],
   Identification_Log: ['Identification ID', 'Equipment ID', 'Bearing Position', 'Proposed Bearing Code', 'Identification Status', 'Verification Status', 'Source of Information', 'Identified By', 'Identification Date', 'Verified By', 'Verification Date', 'Remarks'],
   Inventory: ['Inventory ID', 'Bearing ID', 'Quantity On Hand', 'Quantity Reserved', 'Quantity On Order', 'Storage Location', 'Minimum Stock', 'Safety Stock', 'Reorder Point', 'Maximum Stock', 'Last Updated'],
-  Stock_Transactions: ['Transaction ID', 'Item Type', 'Bearing ID', 'Spare Motor ID', 'Transaction Type', 'Quantity', 'Work Order ID', 'Transaction Date', 'Storage Location', 'Authorized By', 'Remarks', 'Received From Order'],
-  Maintenance_History: ['History ID', 'Equipment ID', 'Maintenance Category', 'Maintenance Type', 'Maintenance Date', 'Bearing Code', 'Quantity Replaced', 'Work Order ID', 'Remarks', 'Maintenance Year', 'Source Equipment Tag', 'History Source'],
+  Stock_Transactions: ['Transaction ID', 'Item Type', 'Bearing ID', 'Spare Motor ID', 'Transaction Type', 'Quantity', 'Work Order ID', 'Transaction Date', 'Storage Location', 'Authorized By', 'Remarks', 'Received From Order', 'Recorded At'],
+  Maintenance_History: ['History ID', 'Equipment ID', 'Maintenance Category', 'Maintenance Type', 'Maintenance Date', 'Bearing Code', 'Quantity Replaced', 'Work Order ID', 'Remarks', 'Maintenance Year', 'Source Equipment Tag', 'History Source', 'Recorded At'],
   Overhaul_Schedule: ['Schedule ID', 'Equipment ID', 'Last Overhaul Date', 'Overhaul Interval', 'Next Overhaul Date', 'Planned Shutdown', 'Schedule Status', 'Last Overhaul Year', 'Next Overhaul Year', 'Source Cycle', 'Overhaul Class', 'Source Overhaul Class', 'Maintenance Strategy', 'Source Equipment Tag', 'Source Area', 'Source Equipment Type', 'Source Remarks', 'Tracked History Years'],
   Work_Orders: ['Work Order ID', 'Equipment ID', 'Maintenance Category', 'Maintenance Type', 'Planned Date', 'Actual Date', 'Maintenance Status', 'Required Bearing', 'Required Quantity', 'Remarks', 'Schedule ID', 'Bearing List', 'Before Completion'],
   Spare_Motor: ['Spare Motor ID', 'Motor Tag', 'Manufacturer', 'Model', 'Power', 'Voltage', 'Current', 'RPM', 'Frame Size', 'Mounting', 'Shaft Dimensions', 'Fan Side Bearing', 'Load Side Bearing', 'Storage Location', 'Physical Condition', 'Last Inspection', 'Availability Status', 'Quantity', 'Area', 'Source Status', 'Remarks'],
@@ -18,9 +18,9 @@ export const columnsBySheet: Record<SheetName, string[]> = {
 
 export const optionalColumnsBySheet: Partial<Record<SheetName, string[]>> = {
   Equipment_Master: ['Motor Grade'],
-  Maintenance_History: ['Maintenance Year', 'Source Equipment Tag', 'History Source'],
+  Maintenance_History: ['Maintenance Year', 'Source Equipment Tag', 'History Source', 'Recorded At'],
   Overhaul_Schedule: ['Last Overhaul Year', 'Next Overhaul Year', 'Source Cycle', 'Overhaul Class', 'Source Overhaul Class', 'Maintenance Strategy', 'Source Equipment Tag', 'Source Area', 'Source Equipment Type', 'Source Remarks', 'Tracked History Years'],
-  Stock_Transactions: ['Item Type', 'Spare Motor ID', 'Received From Order'],
+  Stock_Transactions: ['Item Type', 'Spare Motor ID', 'Received From Order', 'Recorded At'],
   Work_Orders: ['Schedule ID', 'Bearing List', 'Before Completion'],
   Spare_Motor: ['Quantity', 'Area', 'Source Status', 'Remarks'],
 }

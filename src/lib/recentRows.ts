@@ -34,7 +34,7 @@ export const recentPages: Record<string, RecentPage> = {
 export function newestFirst(sheetName: string, rows: DataRow[]): DataRow[] {
   const page = recentPages[sheetName]
   if (!page) return rows
-  return rows.map((row, index) => ({ row, index, key: page.dateOf(row) || '9999' }))
+  return rows.map((row, index) => ({ row, index, key: `${page.dateOf(row) || '9999'} ${text(row['Recorded At'])}` }))
     .sort((left, right) => left.key === right.key ? right.index - left.index : left.key < right.key ? 1 : -1)
     .map(({ row }) => row)
 }

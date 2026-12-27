@@ -4,6 +4,8 @@ import { sheetNames, type WorkbookData } from '../types'
 import {
   deriveKey, fetchLockedData, openData, packWorkbook, unpackWorkbook, type LockedData, type PackedWorkbook,
 } from '../lib/builtInData'
+import { appendLog, logStorageKey, readLog, stampNewRecords } from '../lib/changeLog'
+import { readInitials } from '../lib/workOrderId'
 import { applyUndoStep, createUndoStep, undoLimit, type UndoStep } from '../lib/undo'
 import { WorkspaceContext, type WorkspaceContextValue } from './workspaceContextValue'
 
@@ -112,11 +114,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [newerVersion, setNewerVersion] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [lockedData, setLockedData] = useState<LockedData | null>(null)
+  const [log, setLog] = useState(readLog)
   const lockedRef = useRef<LockedData | null>(null)
 
   const store = useCallback((next: Workspace) => {
     setPersistenceError(saveWorkspace(next))
     setWorkspace(next)
+  }, [])
+
+  const record = useCallback((text: string) => {
+    setLog(appendLog({ time: new Date().toISOString(), text, by: readInitials() }))
   }, [])
 
   /**
@@ -223,6 +230,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         else setAccess('locked')
         return
       }
+      if (event.key === logStorageKey) setLog(readLog())
       if (event.key !== workspaceStorageKey) return
       if (event.newValue === null) {
         setWorkspace(emptyWorkspace())
@@ -244,12 +252,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const change = useCallback((updates: Partial<WorkbookData>, label: string) => {
     const data = { ...workspace.data }
-    for (const [sheetName, rows] of Object.entries(updates)) {
+    for (const [sheetName, rows] of Object.entries(stampNewRecords(workspace.data, updates))) {
       if (rows) data[sheetName] = rows
     }
     const undo = [...workspace.undo, createUndoStep(workspace.data, data, label, workspace.edited)].slice(-undoLimit)
     store({ ...workspace, data, dirty: true, edited: true, undo })
-  }, [workspace, store])
+    record(label)
+  }, [workspace, store, record])
 
   const value = useMemo<WorkspaceContextValue>(() => ({
     data: workspace.data,
@@ -283,6 +292,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (!locked) return
       const key = readKey()
       if (!key || !await open(locked, key, true)) setAccess('locked')
+      else record('Team data loaded; the changes on this device were replaced')
     },
     lock,
     setSheetRows: (sheetName, rows, label) => change({ [sheetName]: rows }, label),
@@ -299,10 +309,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         edited: step.edited,
         undo: workspace.undo.slice(0, -1),
       })
+      record(`Undone: ${step.label}`)
     },
-    replaceWorkbook: (data, sourceName) => store({ ...workspace, data, sourceName, dirty: false, edited: true, undo: [] }),
-    markExported: () => store({ ...workspace, dirty: false }),
-  }), [workspace, persistenceError, access, accessError, lockedData, newerVersion, open, lock, store, change])
+    replaceWorkbook: (data, sourceName) => {
+      store({ ...workspace, data, sourceName, dirty: false, edited: true, undo: [] })
+      record(`Excel imported: ${sourceName}`)
+    },
+    markExported: () => {
+      store({ ...workspace, dirty: false })
+      record('Excel exported')
+    },
+    log,
+  }), [workspace, persistenceError, access, accessError, lockedData, newerVersion, open, lock, store, change, record, log])
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
 }

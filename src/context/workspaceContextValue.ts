@@ -1,4 +1,5 @@
 import { createContext } from 'react'
+import type { LogEntry } from '../lib/changeLog'
 import type { DataRow, WorkbookData } from '../types'
 
 export interface WorkspaceContextValue {
@@ -30,6 +31,8 @@ export interface WorkspaceContextValue {
   /** What Undo would turn back, or an empty string when there is nothing to undo. */
   undoLabel: string
   undo: () => void
+  /** Every change on this device with its time, oldest first. */
+  log: LogEntry[]
   replaceWorkbook: (data: WorkbookData, sourceName: string) => void
   markExported: () => void
 }

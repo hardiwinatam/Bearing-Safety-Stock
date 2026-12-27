@@ -8,6 +8,7 @@ import { sheetDefinitions } from './data/sheets'
 
 const Dashboard = lazy(() => import('./components/Dashboard').then((module) => ({ default: module.Dashboard })))
 const ModulePage = lazy(() => import('./components/ModulePage').then((module) => ({ default: module.ModulePage })))
+const ClockHistory = lazy(() => import('./components/ClockHistory').then((module) => ({ default: module.ClockHistory })))
 const BearingSpecificationPage = lazy(() => import('./components/BearingSpecificationPage').then((module) => ({ default: module.BearingSpecificationPage })))
 
 function WorkspaceApp() {
@@ -30,6 +31,7 @@ function WorkspaceApp() {
             />
           ))}
           <Route path="bearing-specification" element={<BearingSpecificationPage />} />
+          <Route path="clock-history" element={<ClockHistory />} />
           <Route path="components" element={<Navigate to="/equipment" replace />} />
           <Route path="bearings" element={<Navigate to="/bearing-specification" replace />} />
           <Route path="mappings" element={<Navigate to="/bearing-specification" replace />} />
