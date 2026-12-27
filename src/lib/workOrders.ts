@@ -140,7 +140,7 @@ export function getWorkOrderBearingDemand(
   return { items, error: null }
 }
 
-const isClosedOrder = (order: DataRow): boolean =>
+export const isClosedOrder = (order: DataRow): boolean =>
   ['completed', 'cancelled'].includes(String(order['Maintenance Status'] ?? '').trim().toLowerCase())
 
 /**

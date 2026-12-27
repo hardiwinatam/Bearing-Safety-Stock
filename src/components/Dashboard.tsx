@@ -8,6 +8,7 @@ import {
 } from 'recharts'
 import { useWorkspace } from '../context/useWorkspace'
 import { isInductionMotor } from '../lib/equipment'
+import { OverhaulLists } from './OverhaulLists'
 import { SearchField } from './SearchField'
 import { usePageState } from '../lib/usePageState'
 import { calculateSafetyStock, getBearingPurchaseAlerts } from '../lib/safetyStock'
@@ -116,6 +117,8 @@ export function Dashboard() {
           <span>Demand perlu review grade</span><strong>{gradeReviewDemand}</strong><small>Tidak masuk target sampai diklasifikasi</small>
         </article>
       </section>
+
+      <OverhaulLists />
 
       <div className="stock-dashboard-grid">
         <section className="panel stock-alert-panel">

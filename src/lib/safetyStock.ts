@@ -83,7 +83,8 @@ function addMonths(date: Date, count: number): Date {
   return new Date(date.getFullYear(), date.getMonth() + count, 1)
 }
 
-function exactDate(value: unknown): string | null {
+/** Reads a full date as YYYY-MM-DD. Returns null for a blank, a year alone or text. */
+export function exactDate(value: unknown): string | null {
   const source = String(value ?? '').trim()
   const iso = source.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)
   if (iso) return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`
@@ -125,6 +126,8 @@ function dueInfo(schedule: DataRow, now: Date, horizonEnd: Date): DueInfo | null
     exactDate: null,
   }
 }
+
+export const isOverhaulYear = (value: string): boolean => /^(19|20|21)\d{2}$/.test(value)
 
 function shutdownInfo(value: unknown, now: Date, horizonEnd: Date): { year: number; inHorizon: boolean } | null {
   const date = exactDate(value)

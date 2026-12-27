@@ -1,4 +1,5 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowDownToLine, ArrowLeftRight, Check, Download, FileSpreadsheet, PackageMinus, Plus, Trash2, Undo2, X } from 'lucide-react'
 import { useWorkspace } from '../context/useWorkspace'
 import { columnsBySheet, idColumnBySheet } from '../data/sheets'
@@ -20,6 +21,9 @@ import { newestFirst, olderImportedRows, recentPages } from '../lib/recentRows'
 import { ItemPicker } from './ItemPicker'
 import { SafetyStockPanel } from './SafetyStockPanel'
 import type { DataRow, SheetDefinition } from '../types'
+
+/** Sent along with a link to the work orders page, to open an order or start a new one there. */
+export type OrderRequest = { openOrder: string } | { newOrderDate: string; equipmentId?: string }
 
 const emptyRows: DataRow[] = []
 const numericColumns = new Set([
@@ -311,7 +315,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
     })
   }
 
-  function openCreate() {
+  function openCreate(plannedDate = '') {
     setEditing(null)
     const newForm = makeRecord(columns, idColumn, newRecordId(sheetName, new Set(rows.map((row) => String(row[idColumn] ?? '')))))
     if (sheetName === 'Work_Orders') {
@@ -319,7 +323,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
       newForm['Maintenance Type'] = 'Overhaul'
       newForm['Maintenance Status'] = 'Planned'
       newForm['Maintenance Category'] = ''
-      newForm['Planned Date'] = ''
+      newForm['Planned Date'] = plannedDate
       newForm['Required Bearing'] = ''
       newForm['Required Quantity'] = ''
     }
@@ -380,6 +384,25 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
     setError('')
     setSuccess('')
   }
+
+  const location = useLocation()
+  const navigate = useNavigate()
+  const request = sheetName === 'Work_Orders' ? location.state as OrderRequest | null : null
+  const [handledRequest, setHandledRequest] = useState<OrderRequest | null>(null)
+  if (request && request !== handledRequest) {
+    setHandledRequest(request)
+    if ('newOrderDate' in request) {
+      openCreate(request.newOrderDate)
+      if (request.equipmentId) pickItem('Equipment ID', request.equipmentId)
+    } else {
+      const order = rows.find((row) => String(row[idColumn] ?? '') === request.openOrder)
+      if (order) openEdit(order)
+    }
+  }
+  useEffect(() => {
+    // Forgotten right away, so that a refresh or an undo does not open the form again.
+    if (request) void navigate(location.pathname, { replace: true, state: null })
+  }, [request, navigate, location.pathname])
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -597,7 +620,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
           {reports ? <><button className="button button-muted" onClick={exportCsv}><Download size={16} /> Export equipment CSV</button><button className="button button-primary" onClick={exportFullWorkbook}><FileSpreadsheet size={16} /> Export full workbook</button></>
             : sheetName === 'Safety_Stock_Analysis'
               ? <button className="button button-muted" onClick={() => setShowSourceRegister(!showSourceRegister)}>{showSourceRegister ? 'Hide' : 'Show'} source values & advanced inputs ({rows.length})</button>
-              : <button className="button button-primary" onClick={openCreate}><Plus size={16} /> {sheetName === 'Work_Orders' ? 'Add work order' : 'Add record'}</button>}
+              : <button className="button button-primary" onClick={() => openCreate()}><Plus size={16} /> {sheetName === 'Work_Orders' ? 'Add work order' : 'Add record'}</button>}
         </div>
       </div>}
       {error && <div className="inline-message inline-error" role="alert">{error}<button onClick={() => setError('')} aria-label="Dismiss"><X size={14} /></button></div>}
@@ -629,7 +652,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
       {(sheetName !== 'Safety_Stock_Analysis' || showSourceRegister) && <section className="panel table-panel">
         <div className="table-toolbar">
           <div><h2>{reports ? 'Equipment report preview' : `${definition.label} register`}</h2><p>{visibleRows.length} of {pageRows.length} records {dirty && <span className="dirty-inline">· Not exported yet</span>}</p></div>
-          <div className="table-tools"><SearchField value={query} onChange={setQuery} placeholder="Search records..." />{(embedded || sheetName === 'Safety_Stock_Analysis') && !reports && <button className="button button-primary button-small" onClick={openCreate}><Plus size={15} /> Add record</button>}{!reports && <button className="button button-muted button-small" onClick={exportCsv}><ArrowDownToLine size={15} /> CSV</button>}{!reports && <button className="button button-muted button-small" onClick={exportXlsx}><FileSpreadsheet size={15} /> Excel</button>}</div>
+          <div className="table-tools"><SearchField value={query} onChange={setQuery} placeholder="Search records..." />{(embedded || sheetName === 'Safety_Stock_Analysis') && !reports && <button className="button button-primary button-small" onClick={() => openCreate()}><Plus size={15} /> Add record</button>}{!reports && <button className="button button-muted button-small" onClick={exportCsv}><ArrowDownToLine size={15} /> CSV</button>}{!reports && <button className="button button-muted button-small" onClick={exportXlsx}><FileSpreadsheet size={15} /> Excel</button>}</div>
         </div>
         <SearchNotice query={query} found={visibleRows.length} total={pageRows.length} noun="records" onClear={() => setQuery('')} />
         <div className="table-scroll"><table className="data-table register-table"><thead><tr>{shownColumns.map((column) => <th key={column}>{itemNames[column] ? itemLabels[column] : column}</th>)}{!reports && <th className="actions-heading">ACTIONS</th>}</tr></thead>
