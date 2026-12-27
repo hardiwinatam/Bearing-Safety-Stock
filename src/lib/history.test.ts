@@ -13,8 +13,11 @@ const rows: DataRow[] = [
 ]
 
 describe('maintenance history page', () => {
-  it('leaves out only tracker records before its latest year', () => {
-    expect([...olderTrackerRows(rows)].map((row) => row['History ID'])).toEqual(['T05', 'L23'])
+  it('keeps the five latest tracker records and everything added in the app', () => {
+    const tracker = Array.from({ length: 8 }, (_, index): DataRow =>
+      ({ 'History ID': `T${index}`, 'Maintenance Year': String(2019 + index), 'History Source': index % 2 ? 'Yearly Tracker' : 'Last Execute' }))
+    const own = rows.filter((row) => !['Yearly Tracker', 'Last Execute'].includes(String(row['History Source'])))
+    expect([...olderTrackerRows([...tracker, ...own])].map((row) => row['History ID'])).toEqual(['T2', 'T1', 'T0'])
   })
 
   it('puts the newest on top, and the last entered first on the same day', () => {

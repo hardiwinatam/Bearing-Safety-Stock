@@ -78,7 +78,7 @@ For an overhaul, create a Work Order by selecting an induction motor (shown by t
 
 Forms pick bearings, spare motors and equipment by name in a search field (`src/components/ItemPicker.tsx`, `src/lib/items.ts`); IDs stay in the data and in exports. **Add new** in the search results saves a new bearing (with its stock record) or spare motor and chooses it. Labels that exist only in the motor data (`OBS-BRG-*`) are not offered as stock.
 
-**Maintenance history** shows the newest record first. Tracker overhauls before the tracker's latest year are left out of the page (`src/lib/history.ts`) but stay in the data and the Excel export, because safety stock counts them.
+**Maintenance history** shows the newest record first. Only the five latest tracker overhauls are on the page, with everything added in the app; the others are left out (`src/lib/history.ts`) but stay in the data and the Excel export, because safety stock counts them.
 
 **Undo completion** on a completed work order returns its bearings and spare motor to stock, removes its history and stock transactions, and restores the schedule (the earlier values are kept in the `Before Completion` column). The **Undo** button at the top turns back the last 20 changes on the device, newest first, also after the page is closed. An Excel import and loading newer team data start a new list.
 
