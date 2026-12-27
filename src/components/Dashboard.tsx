@@ -95,6 +95,7 @@ export function Dashboard() {
           <span className={`stock-health-pill ${!results.length ? 'is-warning' : stockoutCount ? 'is-critical' : purchaseAlerts.length ? 'is-warning' : 'is-healthy'}`}>
             <i /> {!results.length ? 'Belum ada data stok' : stockoutCount ? `${stockoutCount} stok kosong` : purchaseAlerts.length ? `${purchaseAlerts.length} perlu pembelian` : 'Stok sesuai target'}
           </span>
+          <Link className="button button-muted button-small" to="/purchase-list">Daftar pembelian</Link>
           <Link className="button button-primary button-small" to="/safety-stock">Buka analisis <ArrowRight size={14} /></Link>
         </div>
       </div>

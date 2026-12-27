@@ -4,7 +4,7 @@ import {
   Activity, AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpFromLine, Bell, Boxes, Cable, CalendarClock,
   ChartNoAxesCombined, CircleDot, ClipboardList, Clock, FileSpreadsheet,
   Factory, GitBranch, History, LayoutDashboard, Menu, ScanSearch, Settings,
-  ShieldCheck, Undo2, X,
+  ShieldCheck, ShoppingCart, Undo2, X,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { sheetDefinitions } from '../data/sheets'
@@ -28,6 +28,14 @@ const iconMap: Record<string, LucideIcon> = {
   box: Boxes,
   cable: Cable,
   'chart-no-axes-combined': ChartNoAxesCombined,
+}
+
+/** Names of the pages that are not a sheet. */
+const otherPages: Record<string, string> = {
+  '/bearing-specification': 'Bearing Specification',
+  '/clock-history': 'Clock history',
+  '/purchase-list': 'Purchase list',
+  '/reports': 'Reports',
 }
 
 function publishedOn(version: string): string {
@@ -156,6 +164,7 @@ export function AppShell() {
       {menuLink('/clock-history', 'Clock history', Clock)}
       <div className="sidebar-label section-label">WAREHOUSE</div>
       {pagesIn('warehouse').map(pageLink)}
+      {menuLink('/purchase-list', 'Purchase list', ShoppingCart)}
       <div className="sidebar-label section-label">ANALYSIS</div>
       {pagesIn('analysis').map(pageLink)}
       {menuLink('/reports', 'Reports', FileSpreadsheet)}
@@ -176,7 +185,7 @@ export function AppShell() {
       <div className="main-column">
         <header className="topbar">
           <button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMobileOpen(true)}><Menu size={20} /></button>
-          <div className="breadcrumbs"><span>Electrical Section</span><span className="crumb-slash">/</span><strong>{activeDefinition?.label ?? (location.pathname === '/bearing-specification' ? 'Bearing Specification' : location.pathname === '/clock-history' ? 'Clock history' : location.pathname === '/reports' ? 'Reports' : 'Dashboard')}</strong></div>
+          <div className="breadcrumbs"><span>Electrical Section</span><span className="crumb-slash">/</span><strong>{activeDefinition?.label ?? otherPages[location.pathname] ?? 'Dashboard'}</strong></div>
           <div className="top-actions">
             <div className="sync-status">
               <span className={`status-dot ${edited || !builtInVersion ? 'status-local' : ''}`} />

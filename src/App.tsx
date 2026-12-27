@@ -10,6 +10,7 @@ import { canOpenPage } from './lib/accounts'
 const Dashboard = lazy(() => import('./components/Dashboard').then((module) => ({ default: module.Dashboard })))
 const ModulePage = lazy(() => import('./components/ModulePage').then((module) => ({ default: module.ModulePage })))
 const ClockHistory = lazy(() => import('./components/ClockHistory').then((module) => ({ default: module.ClockHistory })))
+const PurchaseList = lazy(() => import('./components/PurchaseList').then((module) => ({ default: module.PurchaseList })))
 const BearingSpecificationPage = lazy(() => import('./components/BearingSpecificationPage').then((module) => ({ default: module.BearingSpecificationPage })))
 
 function WorkspaceApp() {
@@ -32,6 +33,7 @@ function WorkspaceApp() {
             />
           ))}
           <Route path="bearing-specification" element={<BearingSpecificationPage />} />
+          <Route path="purchase-list" element={<PurchaseList />} />
           <Route path="clock-history" element={<ClockHistory />} />
           <Route path="components" element={<Navigate to="/equipment" replace />} />
           <Route path="bearings" element={<Navigate to="/bearing-specification" replace />} />

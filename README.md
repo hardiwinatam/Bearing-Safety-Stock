@@ -82,6 +82,8 @@ Forms pick bearings, spare motors and equipment by name in a search field (`src/
 
 **Maintenance history** and **Stock transactions** show the newest record first. Only the five latest imported records are on the page, with everything added in the app; the others are left out (`src/lib/recentRows.ts`) but stay in the data and the Excel export, because safety stock counts them.
 
+**Purchase list** (`src/lib/purchasing.ts`) prints the bearings to buy. **Ordered** adds them to `Quantity On Order`, which takes them off the buy list; **Receive order** makes a Stock In record and takes the delivery off the order, also when only a part arrives.
+
 Pages and Dashboard lists have an area filter with the number of records per area (`src/lib/areas.ts`). The area comes from the motor database; the Overhaul forecast uses the tracker's `Source Area`. Bearings have no area of their own, so there the filter means "used by motors in this area". Spare motors have no usable area.
 
 Each page remembers its search and filters while the browser tab is open (`src/lib/usePageState.ts`), with a notice and a clear button while a search is on.
