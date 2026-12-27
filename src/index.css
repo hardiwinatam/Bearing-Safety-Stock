@@ -106,8 +106,6 @@ a { color: inherit; text-decoration: none; }
 .workbook-info { color: #647589; font-size: 10px; }
 .workbook-info svg { color: #23876e; }
 .unsaved-tag { font-size: 9px; color: #ae6d09; background: #fff4dc; border-radius: 4px; padding: 3px 6px; }
-.clock-initials { display: inline-flex; align-items: center; gap: 6px; color: #687a8d; font-size: 9px; font-weight: 600; }
-.clock-initials input { width: 56px; min-height: 30px; border: 1px solid #dfe6ed; border-radius: 6px; padding: 5px 8px; color: #31475d; font-size: 10px; }
 .data-table.clock-table .clock-change { white-space: normal; min-width: 260px; line-height: 1.5; }
 .link-button { border: 0; padding: 0 2px; background: transparent; color: #2874d0; font: inherit; font-weight: 650; cursor: pointer; }
 .button:disabled { opacity: .5; cursor: default; }
@@ -461,3 +459,12 @@ a { color: inherit; text-decoration: none; }
 .search-field.is-searching, .stock-search.is-searching, .safety-search.is-searching, .safety-filter-bar select.is-filtering, .safety-filter-reset.is-filtering { border-color: #80a9d0; background: #f2f8ff; }
 .search-notice { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px; border-top: 1px solid #d9e8f8; background: #f2f8ff; color: #40566c; font-size: 10px; }
 .search-notice .link-button { flex: 0 0 auto; }
+.account-menu { position: relative; }
+.account-popover { position: absolute; z-index: 50; top: calc(100% + 13px); right: 0; width: 230px; display: flex; flex-direction: column; gap: 2px; padding: 8px; background: white; border: 1px solid #e3e9ef; border-radius: 9px; box-shadow: 0 14px 40px #19314b24; }
+.account-popover strong { padding: 5px 7px 7px; color: #263a50; font-size: 11px; }
+.account-popover button { display: flex; align-items: center; gap: 9px; padding: 6px 7px; border: 0; border-radius: 6px; background: transparent; color: #253950; font-size: 11px; text-align: left; cursor: pointer; }
+.account-popover button:hover { background: #f2f6fa; }
+.account-popover button > svg { margin-left: auto; color: #2874d0; }
+.account-popover .account-lock { margin-top: 5px; border-top: 1px solid #edf0f3; border-radius: 0 0 6px 6px; }
+.clock-initials { display: inline-flex; align-items: center; gap: 6px; color: #687a8d; font-size: 9px; font-weight: 600; }
+.clock-initials input { width: 56px; min-height: 30px; border: 1px solid #dfe6ed; border-radius: 6px; padding: 5px 8px; color: #31475d; font-size: 10px; }

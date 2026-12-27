@@ -8,7 +8,7 @@ export interface LogEntry {
   /** Exact moment, as an ISO time. */
   time: string
   text: string
-  /** Initials last used on this device, when known. */
+  /** Account ID or initials in use on this device, when known. */
   by: string
 }
 
@@ -42,20 +42,31 @@ export function localTimeValue(date = new Date()): string {
 }
 
 export const recordedAt = 'Recorded At'
-const stampedSheets: Record<string, string> = { Stock_Transactions: 'Transaction ID', Maintenance_History: 'History ID' }
+export const recordedBy = 'Recorded By'
+const stampedSheets: Record<string, { idColumn: string; columns: string[] }> = {
+  Stock_Transactions: { idColumn: 'Transaction ID', columns: [recordedAt, recordedBy] },
+  Maintenance_History: { idColumn: 'History ID', columns: [recordedAt, recordedBy] },
+  Work_Orders: { idColumn: 'Work Order ID', columns: [recordedBy] },
+}
 
-/** Puts the time on records that were just added. Records from before this feature stay without one. */
-export function stampNewRecords(before: WorkbookData, updates: Partial<WorkbookData>, now = new Date()): Partial<WorkbookData> {
+/** Puts the time and the account on records that were just added. Records from before this feature stay without them. */
+export function stampNewRecords(before: WorkbookData, updates: Partial<WorkbookData>, account: string, now = new Date()): Partial<WorkbookData> {
   const result = { ...updates }
-  for (const [sheetName, idColumn] of Object.entries(stampedSheets)) {
+  const stamps: Record<string, string> = { [recordedAt]: localTimeValue(now), [recordedBy]: account }
+  for (const [sheetName, { idColumn, columns }] of Object.entries(stampedSheets)) {
     const rows = updates[sheetName]
     if (!rows || rows === before[sheetName]) continue
     const earlier = new Map((before[sheetName] ?? []).map((row) => [row[idColumn], row]))
     result[sheetName] = rows.map((row) => {
-      if (row[recordedAt]) return row
       const known = earlier.get(row[idColumn])
-      const time = known ? known[recordedAt] : localTimeValue(now)
-      return time ? { ...row, [recordedAt]: time } : row
+      // A work order can get another number. It is not a new record then.
+      const renamed = !known && sheetName === 'Work_Orders' && rows.length <= earlier.size
+      if (renamed) return row
+      const added = columns
+        .filter((column) => !row[column])
+        .map((column) => [column, known ? known[column] : stamps[column]])
+        .filter(([, value]) => value)
+      return added.length ? { ...row, ...Object.fromEntries(added) } : row
     })
   }
   return result
@@ -92,7 +103,7 @@ export function describeEdit(data: WorkbookData, before: DataRow, after: DataRow
     return items.map((item) => `${item.quantity} × ${nameOf(data, 'Bearing ID', item.bearingId)}`).join(', ') || 'no bearings'
   }
   const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])]
-    .filter((column) => text(before[column]) !== text(after[column]) && !['Before Completion', recordedAt].includes(column))
+    .filter((column) => text(before[column]) !== text(after[column]) && !['Before Completion', recordedAt, recordedBy].includes(column))
   const shown = changed.slice(0, 3).map((column) => `${column} ${show(column, before[column])} → ${show(column, after[column])}`)
   return [...shown, changed.length > 3 ? `${changed.length - 3} more` : ''].filter(Boolean).join('; ')
 }

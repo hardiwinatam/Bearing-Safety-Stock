@@ -2,12 +2,13 @@ import { useMemo, useState } from 'react'
 import { useWorkspace } from '../context/useWorkspace'
 import { usePageState } from '../lib/usePageState'
 import { SearchField, SearchNotice } from './SearchField'
+import { accountName } from '../lib/accounts'
 import { cleanInitials, readInitials, rememberInitials } from '../lib/workOrderId'
 
 const pageSize = 100
 
 export function ClockHistory() {
-  const { log } = useWorkspace()
+  const { log, account } = useWorkspace()
   const [query, setQuery] = usePageState('clock:search', '')
   const [limit, setLimit] = useState(pageSize)
   const [initials, setInitials] = useState(readInitials)
@@ -20,7 +21,7 @@ export function ClockHistory() {
     }
   }), [log])
   const found = entries.filter((entry) =>
-    `${entry.day} ${entry.clock} ${entry.text} ${entry.by}`.toLowerCase().includes(query.trim().toLowerCase()))
+    `${entry.day} ${entry.clock} ${entry.text} ${entry.by} ${accountName(entry.by)}`.toLowerCase().includes(query.trim().toLowerCase()))
 
   return (
     <>
@@ -31,11 +32,11 @@ export function ClockHistory() {
         <div className="table-toolbar">
           <div><h2>Changes on this device</h2><p>{found.length} of {entries.length} changes</p></div>
           <div className="table-tools">
-            <label className="clock-initials">Your initials <input value={initials} placeholder="KN" autoComplete="off" onChange={(event) => {
+            {!account && <label className="clock-initials">Your initials <input value={initials} placeholder="KN" autoComplete="off" onChange={(event) => {
               const next = cleanInitials(event.target.value)
               setInitials(next)
               rememberInitials(next)
-            }} /></label>
+            }} /></label>}
             <SearchField value={query} onChange={setQuery} placeholder="Search changes..." />
           </div>
         </div>
@@ -44,7 +45,7 @@ export function ClockHistory() {
           <thead><tr><th>Date</th><th>Time</th><th>By</th><th>Change</th></tr></thead>
           <tbody>
             {found.slice(0, limit).map((entry, index) => <tr key={`${entry.time}-${index}`}>
-              <td>{entry.day}</td><td><strong>{entry.clock}</strong></td><td>{entry.by || '—'}</td><td className="clock-change">{entry.text}</td>
+              <td>{entry.day}</td><td><strong>{entry.clock}</strong></td><td>{[entry.by, accountName(entry.by)].filter(Boolean).join(' · ') || '—'}</td><td className="clock-change">{entry.text}</td>
             </tr>)}
             {!found.length && <tr><td className="empty-table" colSpan={4}>{query ? 'No matching changes found.' : 'No changes yet. Everything you add, edit, delete, complete or undo from now on appears here with its time.'}</td></tr>}
           </tbody>

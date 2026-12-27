@@ -27,8 +27,8 @@ export function UnlockGate() {
       <form className="shared-access-card" onSubmit={(event) => void handleSubmit(event)}>
         <div className="shared-access-brand"><Activity size={21} /><span>MCCI · BEARING MANAGEMENT</span></div>
         <h1>Enter the team password</h1>
-        <p>The data is locked. This device asks again after 12 hours without use. Changes saved on this device are kept.</p>
-        <label htmlFor="team-password">Password</label>
+        <p>Add a dot and your ID after the password, like <strong>password.id</strong>, so that your work is recorded under your name. This device asks again after 12 hours without use. Changes saved on this device are kept.</p>
+        <label htmlFor="team-password">Password and ID</label>
         <input id="team-password" type="password" autoComplete="current-password" autoFocus required value={password} onChange={(event) => setPassword(event.target.value)} />
         {accessError && <div className="shared-access-error" role="alert">{accessError}</div>}
         <button className="button button-primary" disabled={submitting}>

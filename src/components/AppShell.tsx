@@ -3,12 +3,13 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
   Activity, AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpFromLine, Bell, Boxes, Cable, CalendarClock,
   ChartNoAxesCombined, CircleDot, ClipboardList, Clock, FileSpreadsheet,
-  Factory, GitBranch, History, LayoutDashboard, LockKeyhole, Menu, ScanSearch, Settings,
+  Factory, GitBranch, History, LayoutDashboard, Menu, ScanSearch, Settings,
   ShieldCheck, Undo2, X,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { sheetDefinitions } from '../data/sheets'
 import { useWorkspace } from '../context/useWorkspace'
+import { AccountMenu } from './AccountMenu'
 import { calculateSafetyStock, getBearingPurchaseAlerts } from '../lib/safetyStock'
 
 const iconMap: Record<string, LucideIcon> = {
@@ -232,12 +233,7 @@ export function AppShell() {
                 <Link className="notification-footer-link" to="/safety-stock" onClick={() => setNotificationsOpen(false)}>Buka analisis safety stock <ArrowRight size={13} /></Link>
               </div>}
             </div>
-            {builtInVersion || newerVersion
-              ? <button className="profile-chip profile-signout" onClick={lockDevice} title="Lock this device">
-                <div className="profile-avatar"><LockKeyhole size={13} /></div>
-                <div className="profile-name">Electrical Section<span>Lock this device</span></div>
-              </button>
-              : <div className="profile-chip"><div className="profile-avatar">ES</div><div className="profile-name">Electrical Section<span>Workspace</span></div></div>}
+            <AccountMenu onLock={builtInVersion || newerVersion ? lockDevice : undefined} />
           </div>
         </header>
         <main className="page-content">

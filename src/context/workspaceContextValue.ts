@@ -17,7 +17,11 @@ export interface WorkspaceContextValue {
   builtInVersion: string
   /** Publish time of newer built-in data that was not loaded because this device has its own changes. */
   newerVersion: string
-  unlock: (password: string) => Promise<void>
+  /** Takes the team password with the person's ID, such as "password.bdw". */
+  unlock: (typed: string) => Promise<void>
+  /** ID of the account in use, or an empty string for someone without one, who types their initials. */
+  account: string
+  chooseAccount: (id: string) => void
   retry: () => void
   /** False when the published data could not be read, so there is nothing to unlock yet. */
   canUnlock: boolean

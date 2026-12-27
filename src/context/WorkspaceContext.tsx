@@ -6,6 +6,7 @@ import {
 } from '../lib/builtInData'
 import { forgetPageState } from '../lib/usePageState'
 import { appendLog, logStorageKey, readLog, stampNewRecords } from '../lib/changeLog'
+import { accountStorageKey, readAccount, saveAccount, splitSignIn } from '../lib/accounts'
 import { readInitials } from '../lib/workOrderId'
 import { applyUndoStep, createUndoStep, undoLimit, type UndoStep } from '../lib/undo'
 import { WorkspaceContext, type WorkspaceContextValue } from './workspaceContextValue'
@@ -116,6 +117,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [attempt, setAttempt] = useState(0)
   const [lockedData, setLockedData] = useState<LockedData | null>(null)
   const [log, setLog] = useState(readLog)
+  const [account, setAccount] = useState(() => readAccount() ?? '')
   const lockedRef = useRef<LockedData | null>(null)
 
   const store = useCallback((next: Workspace) => {
@@ -123,18 +125,25 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setWorkspace(next)
   }, [])
 
-  const record = useCallback((text: string) => {
-    setLog(appendLog({ time: new Date().toISOString(), text, by: readInitials() }))
+  const chooseAccount = useCallback((id: string) => {
+    saveAccount(id)
+    setAccount(id)
   }, [])
+
+  const record = useCallback((text: string) => {
+    setLog(appendLog({ time: new Date().toISOString(), text, by: account || readInitials() }))
+  }, [account])
 
   /**
    * Opens this device when the key fits the published data. A device with changes of its own keeps them
    * unless `replace` is set.
    */
-  const open = useCallback(async (locked: LockedData, key: string, replace = false): Promise<boolean> => {
+  const open = useCallback(async (locked: LockedData, key: string, { replace = false, person }: { replace?: boolean; person?: string } = {}): Promise<boolean> => {
     const opened = await openData(locked, key)
     if (!opened) return false
     const saved = replace ? null : readWorkspace().workspace
+    // Before the key, because other tabs open as soon as that is there.
+    if (person !== undefined) chooseAccount(person)
     saveKey(key)
     saveLastUsed()
     if (saved && (saved.edited || saved.builtInVersion === locked.version)) {
@@ -147,12 +156,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setAccessError('')
     setAccess('open')
     return true
-  }, [store])
+  }, [store, chooseAccount])
 
   /** Asks for the password again. Changes made on this device stay saved; the published data is removed. */
   const lock = useCallback(() => {
     saveKey('')
     forgetPageState()
+    chooseAccount('')
+    saveAccount(null)
     if (!workspace.edited) {
       try {
         window.localStorage.removeItem(workspaceStorageKey)
@@ -163,12 +174,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
     setNewerVersion('')
     setAccess('locked')
-  }, [workspace.edited])
+  }, [workspace.edited, chooseAccount])
 
   useEffect(() => {
     let active = true
     async function start() {
-      const key = isIdle(readLastUsed()) ? '' : readKey()
+      // A device that was opened before there were accounts signs in once more.
+      const key = isIdle(readLastUsed()) || readAccount() === null ? '' : readKey()
       try {
         const locked = await fetchLockedData()
         if (!active) return
@@ -232,6 +244,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         else setAccess('locked')
         return
       }
+      if (event.key === accountStorageKey) setAccount(readAccount() ?? '')
       if (event.key === logStorageKey) setLog(readLog())
       if (event.key !== workspaceStorageKey) return
       if (event.newValue === null) {
@@ -254,13 +267,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const change = useCallback((updates: Partial<WorkbookData>, label: string) => {
     const data = { ...workspace.data }
-    for (const [sheetName, rows] of Object.entries(stampNewRecords(workspace.data, updates))) {
+    for (const [sheetName, rows] of Object.entries(stampNewRecords(workspace.data, updates, account || readInitials()))) {
       if (rows) data[sheetName] = rows
     }
     const undo = [...workspace.undo, createUndoStep(workspace.data, data, label, workspace.edited)].slice(-undoLimit)
     store({ ...workspace, data, dirty: true, edited: true, undo })
     record(label)
-  }, [workspace, store, record])
+  }, [workspace, store, record, account])
 
   const value = useMemo<WorkspaceContextValue>(() => ({
     data: workspace.data,
@@ -273,13 +286,19 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     canUnlock: lockedData !== null,
     builtInVersion: workspace.builtInVersion,
     newerVersion,
-    unlock: async (password) => {
+    account,
+    chooseAccount,
+    unlock: async (typed) => {
       const locked = lockedData
       if (!locked) return
       setAccessError('')
       try {
-        const key = await deriveKey(password, locked.salt, locked.iterations)
-        if (!await open(locked, key)) setAccessError('That password is not correct.')
+        const { passwords, account: person } = splitSignIn(typed)
+        for (const password of passwords) {
+          const key = await deriveKey(password, locked.salt, locked.iterations)
+          if (await open(locked, key, { person })) return
+        }
+        setAccessError('That password or ID is not correct. Type the team password, a dot and your ID.')
       } catch (error) {
         setAccessError(`The data could not be opened: ${reasonOf(error)}`)
       }
@@ -293,7 +312,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const locked = lockedData
       if (!locked) return
       const key = readKey()
-      if (!key || !await open(locked, key, true)) setAccess('locked')
+      if (!key || !await open(locked, key, { replace: true })) setAccess('locked')
       else record('Team data loaded; the changes on this device were replaced')
     },
     lock,
@@ -322,7 +341,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       record('Excel exported')
     },
     log,
-  }), [workspace, persistenceError, access, accessError, lockedData, newerVersion, open, lock, store, change, record, log])
+  }), [workspace, persistenceError, access, accessError, lockedData, newerVersion, open, lock, store, change, record, log, account, chooseAccount])
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
 }

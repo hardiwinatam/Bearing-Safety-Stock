@@ -6,7 +6,7 @@ export function cleanInitials(value: string): string {
   return value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4)
 }
 
-/** The initials last used on this device, so that a technician types them only once. */
+/** The initials that someone without an account last used on this device, so that they type them only once. */
 export function readInitials(): string {
   try {
     return cleanInitials(window.localStorage.getItem(initialsStorageKey) ?? '')
@@ -24,8 +24,8 @@ export function rememberInitials(initials: string): void {
 }
 
 /**
- * The next work order number, such as WO-2612-KN-001: year and month, the technician's initials, and a
- * number that restarts every month. The initials keep numbers apart, because each device counts on its own.
+ * The next work order number, such as WO-2612-KN-001: year and month, the account ID or initials, and a
+ * number that restarts every month. The ID keeps numbers apart, because each device counts on its own.
  */
 export function nextWorkOrderId(data: WorkbookData, initials: string, today = new Date()): string {
   if (!initials) return ''

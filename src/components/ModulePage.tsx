@@ -15,7 +15,7 @@ import { cleanInitials, nextWorkOrderId, readInitials, rememberInitials } from '
 import { SearchField, SearchNotice } from './SearchField'
 import { usePageState } from '../lib/usePageState'
 import { BearingListEditor } from './BearingListEditor'
-import { describeEdit, describeRecord, recordedAt } from '../lib/changeLog'
+import { describeEdit, describeRecord, recordedAt, recordedBy } from '../lib/changeLog'
 import { newestFirst, olderImportedRows, recentPages } from '../lib/recentRows'
 import { ItemPicker } from './ItemPicker'
 import { SafetyStockPanel } from './SafetyStockPanel'
@@ -130,10 +130,12 @@ function makeRecord(columns: string[], idColumn: string, id: string): DataRow {
 }
 
 export function ModulePage({ definition, reports = false, embedded = false }: ModulePageProps) {
-  const { data, setSheetRows, setSheetsRows, markExported, dirty, persistenceError } = useWorkspace()
+  const { data, setSheetRows, setSheetsRows, markExported, dirty, persistenceError, account } = useWorkspace()
+  // Someone without an account types their initials.
+  const [initials, setInitials] = useState(readInitials)
+  const userId = account || initials
   const [editing, setEditing] = useState<DataRow | null>(null)
   const [form, setForm] = useState<DataRow>({})
-  const [initials, setInitials] = useState(readInitials)
   const [completingWorkOrder, setCompletingWorkOrder] = useState<DataRow | null>(null)
   const [completionDate, setCompletionDate] = useState('')
   const [completionCategory, setCompletionCategory] = useState('')
@@ -156,11 +158,11 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
   const columns = columnsBySheet[sheetName as keyof typeof columnsBySheet] ?? []
   const idColumn = idColumnBySheet[sheetName as keyof typeof idColumnBySheet]
   // Only the app reads this column, when a completion is undone.
-  const visibleColumns = columns.filter((column) => column !== 'Before Completion' && column !== recordedAt)
+  const visibleColumns = columns.filter((column) => !['Before Completion', recordedAt, recordedBy].includes(column))
     // The time belongs next to the date.
-    .flatMap((column) => columns.includes(recordedAt) && ['Transaction Date', 'Maintenance Date'].includes(column) ? [column, recordedAt] : [column])
+    .flatMap((column) => columns.includes(recordedAt) && ['Transaction Date', 'Maintenance Date'].includes(column) ? [column, recordedAt, recordedBy] : [column])
   const shownColumns = sheetName !== 'Work_Orders' ? visibleColumns : [
-    'Work Order ID', 'Equipment ID', 'Bearing List',
+    'Work Order ID', 'Equipment ID', 'Bearing List', recordedBy,
     // The bearing list replaced the required bearing, which only older orders still have.
     ...visibleColumns.filter((column) => !['Work Order ID', 'Equipment ID', 'Bearing List'].includes(column)
       && (!['Required Bearing', 'Required Quantity'].includes(column) || rows.some((row) => String(row[column] ?? '').trim()))),
@@ -205,7 +207,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
     : form['Item Type'] === 'Spare Motor' || (!form['Item Type'] && form['Spare Motor ID']) ? 'Bearing ID' : 'Spare Motor ID'
   const formColumns = sheetName === 'Work_Orders' && !editing
     ? columns.filter((column) => ['Work Order ID', 'Equipment ID', 'Maintenance Category', 'Maintenance Type', 'Planned Date', 'Remarks'].includes(column))
-    : columns.filter((column) => column !== hiddenItemColumn && !['Received From Order', 'Bearing List', 'Before Completion', recordedAt].includes(column)
+    : columns.filter((column) => column !== hiddenItemColumn && !['Received From Order', 'Bearing List', 'Before Completion', recordedAt, recordedBy].includes(column)
       // The bearing list replaced these two. They are shown only for older orders that use them.
       && (!['Required Bearing', 'Required Quantity'].includes(column) || sheetName !== 'Work_Orders' || Boolean(form[column])))
   const isFormOpen = Object.keys(form).length > 0
@@ -313,7 +315,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
     setEditing(null)
     const newForm = makeRecord(columns, idColumn, newRecordId(sheetName, new Set(rows.map((row) => String(row[idColumn] ?? '')))))
     if (sheetName === 'Work_Orders') {
-      newForm['Work Order ID'] = nextWorkOrderId(data, initials)
+      newForm['Work Order ID'] = nextWorkOrderId(data, userId)
       newForm['Maintenance Type'] = 'Overhaul'
       newForm['Maintenance Status'] = 'Planned'
       newForm['Maintenance Category'] = ''
@@ -321,6 +323,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
       newForm['Required Bearing'] = ''
       newForm['Required Quantity'] = ''
     }
+    if (columns.includes('Identified By')) newForm['Identified By'] = userId
     setForm(newForm)
     setError('')
     setSuccess('')
@@ -648,7 +651,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
       {editing !== null || (form && Object.keys(form).length > 0) ? (Object.keys(form).length > 0 && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setForm({}); setEditing(null) } }}>
         <form className="record-modal" onSubmit={save}>
           <div className="modal-header"><div><span className="eyebrow">{editing ? 'UPDATE RECORD' : sheetName === 'Work_Orders' ? 'NEW WORK ORDER' : 'NEW ENTRY'}</span><h2>{editing ? `Edit ${definition.label.toLowerCase()}` : sheetName === 'Work_Orders' ? 'Create work order' : `Add ${definition.label.toLowerCase()}`}</h2></div><button type="button" className="icon-button light" onClick={() => { setForm({}); setEditing(null) }} aria-label="Close"><X size={18} /></button></div>
-          <div className="form-grid">{sheetName === 'Work_Orders' && !editing && <label className="form-field">
+          <div className="form-grid">{sheetName === 'Work_Orders' && !editing && !account && <label className="form-field">
             <span>Your initials{!form['Work Order ID'] && <i>*</i>}</span>
             <input required={!form['Work Order ID']} value={initials} onChange={(event) => changeInitials(event.target.value)} placeholder="For example KN" autoComplete="off" />
             <small className="field-hint">Used in the work order number and remembered on this device.</small>
@@ -678,6 +681,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
                       : {}),
                   }))}>{(!String(form[column] ?? '').trim() ? ['', ...options] : options).map((option) => <option key={option} value={option}>{option || '— Select —'}</option>)}</select>
                   : <input required={required} type={inputType(column)} value={String(form[column] ?? '')} onChange={(event) => setForm((current) => ({ ...current, [column]: event.target.type === 'number' ? (event.target.value === '' ? '' : Number(event.target.value)) : event.target.value }))} placeholder={`Enter ${column.toLowerCase()}`} />}
+              {sheetName === 'Work_Orders' && !editing && column === idColumn && account && <small className="field-hint">Filled in with your ID, {account}. You can type an official number over it.</small>}
             </label>
           })}</div>
           {showBearingList && <BearingListEditor
