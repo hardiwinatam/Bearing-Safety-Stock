@@ -22,7 +22,7 @@ export interface WorkspaceContextValue {
   canUnlock: boolean
   /** Replaces this device's data with the newest built-in data. */
   loadNewest: () => Promise<void>
-  /** Removes the data and the remembered key from this device. */
+  /** Asks for the password again. Changes made on this device stay saved. */
   lock: () => void
   setSheetRows: (sheetName: string, rows: DataRow[]) => void
   setSheetsRows: (updates: Partial<WorkbookData>) => void

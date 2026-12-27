@@ -88,12 +88,12 @@ export function AppShell() {
   }
 
   function loadNewestData() {
-    if (window.confirm('Load the newer data? The changes made on this device will be lost. Export them first if you need them.')) void loadNewest()
+    if (window.confirm('Load the team data? The data and changes saved only on this device will be lost. Export them first if you need them.')) void loadNewest()
   }
 
   function lockDevice() {
     if (window.confirm(edited
-      ? 'Lock this device? The changes made here will be removed. Export them first if you need them.'
+      ? 'Lock this device? Your changes stay saved here, and the password is needed to see them again.'
       : 'Lock this device? The password is needed to open the data again.')) lock()
   }
 
@@ -220,7 +220,7 @@ export function AppShell() {
                 <Link className="notification-footer-link" to="/safety-stock" onClick={() => setNotificationsOpen(false)}>Buka analisis safety stock <ArrowRight size={13} /></Link>
               </div>}
             </div>
-            {builtInVersion
+            {builtInVersion || newerVersion
               ? <button className="profile-chip profile-signout" onClick={lockDevice} title="Lock this device">
                 <div className="profile-avatar"><LockKeyhole size={13} /></div>
                 <div className="profile-name">Electrical Section<span>Lock this device</span></div>
@@ -243,8 +243,10 @@ export function AppShell() {
           </div>}
           {persistenceError && <div className="notice notice-error" role="alert">{persistenceError}</div>}
           {newerVersion && <div className="notice notice-info" role="status">
-            <span>Newer data was published on {publishedOn(newerVersion)}. This device still shows its own changes.</span>
-            <button className="notice-retry" onClick={loadNewestData}>Load the newer data</button>
+            <span>{builtInVersion
+              ? `Newer data was published on ${publishedOn(newerVersion)}. This device still shows its own changes.`
+              : 'This device shows its own older data, not the team data.'}</span>
+            <button className="notice-retry" onClick={loadNewestData}>{builtInVersion ? 'Load the newer data' : 'Load the team data'}</button>
           </div>}
           {sourceName === 'No company workbook loaded' && <div className="notice notice-info" role="status">
             No company data is loaded. Import the approved Excel workbook; this app does not contain real equipment or inventory records.

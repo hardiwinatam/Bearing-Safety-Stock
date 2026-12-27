@@ -8,6 +8,10 @@ import { WorkspaceContext, type WorkspaceContextValue } from './workspaceContext
 
 const workspaceStorageKey = 'mcci-bearing-management-workspace-v1'
 const keyStorageKey = 'mcci-bearing-management-key-v1'
+const lastUsedStorageKey = 'mcci-bearing-management-last-used-v1'
+/** A device that nobody has used for this long asks for the password again. */
+const idleLimitMs = 12 * 60 * 60 * 1000
+const idleCheckMs = 60 * 1000
 const emptySourceName = 'No company workbook loaded'
 
 interface Workspace {
@@ -77,6 +81,24 @@ function saveKey(key: string): void {
   }
 }
 
+function readLastUsed(): number {
+  try {
+    return Number(window.localStorage.getItem(lastUsedStorageKey)) || 0
+  } catch {
+    return 0
+  }
+}
+
+function saveLastUsed(): void {
+  try {
+    window.localStorage.setItem(lastUsedStorageKey, String(Date.now()))
+  } catch {
+    // Without storage the password is asked again next time.
+  }
+}
+
+const isIdle = (lastUsed: number): boolean => Date.now() - lastUsed >= idleLimitMs
+
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [initial] = useState(readWorkspace)
   const [workspace, setWorkspace] = useState<Workspace>(initial.workspace ?? emptyWorkspace)
@@ -93,44 +115,63 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setWorkspace(next)
   }, [])
 
-  /** Opens the published data with a key and makes it this device's data. */
-  const openBuiltIn = useCallback(async (locked: LockedData, key: string): Promise<boolean> => {
+  /**
+   * Opens this device when the key fits the published data. A device with changes of its own keeps them
+   * unless `replace` is set.
+   */
+  const open = useCallback(async (locked: LockedData, key: string, replace = false): Promise<boolean> => {
     const opened = await openData(locked, key)
     if (!opened) return false
+    const saved = replace ? null : readWorkspace().workspace
     saveKey(key)
-    store({ data: opened.data, sourceName: opened.name, dirty: false, edited: false, builtInVersion: locked.version })
-    setNewerVersion('')
+    saveLastUsed()
+    if (saved && (saved.edited || saved.builtInVersion === locked.version)) {
+      setWorkspace(saved)
+      setNewerVersion(saved.builtInVersion === locked.version ? '' : locked.version)
+    } else {
+      store({ data: opened.data, sourceName: opened.name, dirty: false, edited: false, builtInVersion: locked.version })
+      setNewerVersion('')
+    }
     setAccessError('')
     setAccess('open')
     return true
   }, [store])
 
+  /** Asks for the password again. Changes made on this device stay saved; the published data is removed. */
+  const lock = useCallback(() => {
+    saveKey('')
+    if (!workspace.edited) {
+      try {
+        window.localStorage.removeItem(workspaceStorageKey)
+      } catch (error) {
+        setPersistenceError(`Could not remove the data from this device: ${reasonOf(error)}`)
+      }
+      setWorkspace(emptyWorkspace())
+    }
+    setNewerVersion('')
+    setAccess('locked')
+  }, [workspace.edited])
+
   useEffect(() => {
     let active = true
     async function start() {
-      const { workspace: saved } = readWorkspace()
+      const key = isIdle(readLastUsed()) ? '' : readKey()
       try {
         const locked = await fetchLockedData()
         if (!active) return
         lockedRef.current = locked
         setLockedData(locked)
-        if (!locked || saved?.builtInVersion === locked.version) {
+        if (!locked) {
           setAccess('open')
           return
         }
-        if (saved?.edited) {
-          // This device has its own work. Keep it, and let the person choose when to load the new data.
-          setNewerVersion(locked.version)
-          setAccess('open')
-          return
-        }
-        const key = readKey()
-        if (!key || !await openBuiltIn(locked, key)) {
+        if (!key || !await open(locked, key)) {
+          saveKey('')
           if (active) setAccess('locked')
         }
       } catch (error) {
         if (!active) return
-        if (saved?.builtInVersion || saved?.edited) {
+        if (key && readWorkspace().workspace) {
           setAccess('open')
           return
         }
@@ -140,26 +181,55 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
     void start()
     return () => { active = false }
-  }, [attempt, openBuiltIn])
+  }, [attempt, open])
+
+  const guarded = access === 'open' && Boolean(readKey())
+  useEffect(() => {
+    if (!guarded) return
+    let lastUsed = Date.now()
+    const check = (): boolean => {
+      // Another tab may have been used in the meantime.
+      if (!isIdle(Math.max(lastUsed, readLastUsed()))) return false
+      lock()
+      return true
+    }
+    const use = () => {
+      if (check() || Date.now() - lastUsed < idleCheckMs) return
+      lastUsed = Date.now()
+      saveLastUsed()
+    }
+    const timer = window.setInterval(check, idleCheckMs)
+    const events = ['pointerdown', 'keydown', 'wheel', 'touchmove'] as const
+    for (const name of events) window.addEventListener(name, use, { passive: true, capture: true })
+    document.addEventListener('visibilitychange', check)
+    window.addEventListener('pageshow', check)
+    return () => {
+      window.clearInterval(timer)
+      for (const name of events) window.removeEventListener(name, use, { capture: true })
+      document.removeEventListener('visibilitychange', check)
+      window.removeEventListener('pageshow', check)
+    }
+  }, [guarded, lock])
 
   useEffect(() => {
     function followOtherTab(event: StorageEvent) {
+      if (event.key === keyStorageKey && lockedRef.current) {
+        // Locked or opened in another tab.
+        if (event.newValue) setAttempt((current) => current + 1)
+        else setAccess('locked')
+        return
+      }
       if (event.key !== workspaceStorageKey) return
       if (event.newValue === null) {
-        // Locked or cleared in another tab.
         setWorkspace(emptyWorkspace())
         setPersistenceError('')
-        if (lockedRef.current) setAccess('locked')
         return
       }
       try {
         const next = parseWorkspace(event.newValue)
         setWorkspace(next)
         setPersistenceError('')
-        if (next.builtInVersion && next.builtInVersion === lockedRef.current?.version) {
-          setNewerVersion('')
-          setAccess('open')
-        }
+        if (next.builtInVersion === lockedRef.current?.version) setNewerVersion('')
       } catch (error) {
         setPersistenceError(`Could not load a workspace update from another tab: ${reasonOf(error)}`)
       }
@@ -185,7 +255,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setAccessError('')
       try {
         const key = await deriveKey(password, locked.salt, locked.iterations)
-        if (!await openBuiltIn(locked, key)) setAccessError('That password is not correct.')
+        if (!await open(locked, key)) setAccessError('That password is not correct.')
       } catch (error) {
         setAccessError(`The data could not be opened: ${reasonOf(error)}`)
       }
@@ -199,21 +269,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const locked = lockedData
       if (!locked) return
       const key = readKey()
-      // This device's data stays saved until the password screen opens the new data.
-      if (!key || !await openBuiltIn(locked, key)) setAccess('locked')
+      if (!key || !await open(locked, key, true)) setAccess('locked')
     },
-    lock: () => {
-      saveKey('')
-      try {
-        window.localStorage.removeItem(workspaceStorageKey)
-      } catch (error) {
-        setPersistenceError(`Could not remove the data from this device: ${reasonOf(error)}`)
-        return
-      }
-      setWorkspace(emptyWorkspace())
-      setNewerVersion('')
-      setAccess('locked')
-    },
+    lock,
     setSheetRows: (sheetName, rows) =>
       store({ ...workspace, data: { ...workspace.data, [sheetName]: rows }, dirty: true, edited: true }),
     setSheetsRows: (updates) => {
@@ -225,7 +283,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     },
     replaceWorkbook: (data, sourceName) => store({ ...workspace, data, sourceName, dirty: false, edited: true }),
     markExported: () => store({ ...workspace, dirty: false }),
-  }), [workspace, persistenceError, access, accessError, lockedData, newerVersion, openBuiltIn, store])
+  }), [workspace, persistenceError, access, accessError, lockedData, newerVersion, open, lock, store])
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
 }

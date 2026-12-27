@@ -1,6 +1,6 @@
 # MCCI Electrical Bearing Management System
 
-A browser-based workspace for the Electrical Section to manage equipment, bearing identification, inventory, maintenance planning, and spare motor records. The company data is published with the site in one encrypted file. Each device asks for the team password once and then shows the data.
+A browser-based workspace for the Electrical Section to manage equipment, bearing identification, inventory, maintenance planning, and spare motor records. The company data is published with the site in one encrypted file. Each device asks for the team password, and asks again after 12 hours without use.
 
 Never commit company workbooks, decrypted data or the password. Excel workbooks are excluded by `.gitignore`.
 
@@ -24,7 +24,7 @@ The command asks for the team password (or reads `MCCI_DATA_PASSWORD`), then rew
 
 On each device:
 
-- The opened data and the key are kept in the browser's local storage. **Lock this device** removes both.
+- The opened data and the key are kept in the browser's local storage. The password is asked again after 12 hours without use, after **Lock this device**, and after the password changes. Locking removes the key and the published data. Changes made on the device stay in its local storage, unencrypted, behind the password screen.
 - A device without changes of its own takes newly published data by itself. A device with its own changes keeps them and offers a button to load the newer data.
 - Edits stay on the device where they were made. To give them to everyone, export the workbook, run `npm run data` with it, and deploy.
 - Changing the password does not remove data that a device has already opened.
