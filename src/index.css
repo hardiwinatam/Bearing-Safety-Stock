@@ -308,6 +308,15 @@ a { color: inherit; text-decoration: none; }
 .completion-bearing-list > strong { color: #40566c; font-size: 9px; }
 .completion-bearing-list > div:not(.inline-message) { display: flex; justify-content: space-between; gap: 8px; color: #536a80; font-size: 8px; }
 .completion-bearing-list > div > strong { color: #40566c; font-size: 8px; }
+.bearing-list-editor { margin-top: 12px; }
+.bearing-list-editor .bearing-list-row { align-items: center; font-size: 11px; padding: 4px 0; border-bottom: 1px solid #e6ecf2; }
+.bearing-list-row > span { flex: 1; min-width: 0; }
+.bearing-list-row small { display: block; color: #6f8090; font-size: 9px; }
+.bearing-list-row small.is-short { color: #b84340; font-weight: 650; }
+.bearing-list-row input { width: 58px; min-height: 30px; padding: 4px 6px; border: 1px solid #dce4ec; border-radius: 6px; font-size: 11px; text-align: center; }
+.bearing-list-editor .bearing-list-add { justify-content: flex-start !important; flex-wrap: wrap; margin-top: 4px; }
+.bearing-list-add select { flex: 1 1 190px; min-width: 0; min-height: 32px; padding: 5px 8px; border: 1px solid #dce4ec; border-radius: 6px; background: white; font-size: 10px; }
+.inline-warning { border: 1px solid #f0dcae; background: #fff8e8; color: #8a6116; }
 .field-hint { display: block; margin-top: 4px; color: #8392a0; font-size: 8px; line-height: 1.4; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
 .form-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }

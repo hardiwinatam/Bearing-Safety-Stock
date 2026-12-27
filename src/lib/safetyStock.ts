@@ -1,4 +1,5 @@
 import type { DataRow, WorkbookData } from '../types'
+import { isOverhaul, parseBearingList } from './bearingList'
 import { isInductionMotor, overhaulClassFromMotorGrade } from './equipment'
 import { localDateValue, parseQuantity } from './values'
 
@@ -152,10 +153,6 @@ function scheduleClass(value: unknown): 'daily' | 'sdm' | 'mixed' | 'unknown' {
   return 'unknown'
 }
 
-function isOverhaul(row: DataRow): boolean {
-  return String(row['Maintenance Type'] ?? '').toLowerCase().includes('overhaul')
-}
-
 function isShutdownCategory(value: unknown): boolean {
   const category = String(value ?? '').toLowerCase()
   return category.includes('shutdown') || category.includes('sdm')
@@ -295,7 +292,7 @@ export function calculateSafetyStock(
     if (code) {
       const bearingQuantity = explicitQuantity || mapped?.get(code) || 0
       if (bearingQuantity > 0) demands.set(code, bearingQuantity)
-    } else if (isOverhaul(row) && mapped) {
+    } else if (isOverhaul(row) && mapped && parseQuantity(row['Quantity Replaced']) !== 0) {
       for (const [bearingCode, quantity] of mapped) demands.set(bearingCode, quantity)
     }
 
@@ -351,6 +348,7 @@ export function calculateSafetyStock(
       && shutdownInfo(item['Planned Shutdown'], now, horizonEnd)?.inHorizon)
     return {
       order,
+      listed: isOverhaul(order) ? parseBearingList(order['Bearing List']).items : null,
       inHorizon: !planned || planned <= horizonEndDate,
       usesMapping: isOverhaul(order) && isInductionMotor(equipment?.['Equipment Type']),
       waitsForShutdown: isOverhaul(order) && orderClass === 'SDM' && !shutdownConfirmed,
@@ -402,13 +400,14 @@ export function calculateSafetyStock(
       let overdueDemand = 0
       let overdueReviewDemand = 0
 
-      for (const { order, inHorizon, usesMapping, waitsForShutdown } of orderPlans) {
+      for (const { order, listed, inHorizon, usesMapping, waitsForShutdown } of orderPlans) {
         if (!inHorizon) continue
         const requiredBearing = String(order['Required Bearing'] ?? '').trim()
         const mappedQuantity = usesMapping
           ? mappingsByEquipment.get(String(order['Equipment ID'] ?? ''))?.get(bearingCode) ?? 0
           : 0
-        const needed = requiredBearing === bearingCode && requiredBearing
+        const needed = listed ? listed.find((item) => item.bearingId === bearingId)?.quantity ?? 0
+          : requiredBearing === bearingCode && requiredBearing
           ? Math.max(0, numeric(order['Required Quantity'])) || mappedQuantity
           : mappedQuantity
         // Bearings reserved for this order are already taken off the stock position.

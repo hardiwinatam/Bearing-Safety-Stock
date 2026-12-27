@@ -22,6 +22,9 @@ export interface CompanyImportResult {
   warnings: string[]
 }
 
+/** Plant areas in the motor database that MCCI does not manage in this app. Their motors are not imported. */
+const excludedAreas = ['PET']
+
 const normalizeHeader = (value: unknown): string =>
   String(value ?? '').toLowerCase().replace(/[\r\n]+/g, ' ').replace(/[^a-z0-9]/g, '')
 
@@ -272,7 +275,14 @@ export async function readCompanySources(files: File[]): Promise<CompanyImportRe
   const data = emptyWorkbook()
 
   const stockRows = sourceRows(stock, 'Code')
-  const motorRows = sourceRows(motors, 'Tag Number')
+  const allMotorRows = sourceRows(motors, 'Tag Number')
+  const isExcluded = (row: unknown[]): boolean => excludedAreas.includes(text(valueAt(motors, row, 'Area')).toUpperCase())
+  const motorRows = allMotorRows.filter((row) => !isExcluded(row))
+  // Numbered over all motors, so leaving out an area does not change the Equipment ID of the others.
+  const equipmentNumbers = new Map([...new Map(allMotorRows.map((row) => {
+    const tag = text(valueAt(motors, row, 'Tag Number'))
+    return [equipmentTagKey(tag), tag] as const
+  }).reverse())].sort((left, right) => left[1].localeCompare(right[1])).map(([key], index) => [key, index + 1]))
   const overhaulRows = sourceRows(overhauls, 'Tag No.')
   const spareMotorRows = spareMotors ? sourceRows(spareMotors, 'TAG NO') : []
   const stockById = new Map<string, { id: string; description: string; sourceRow: unknown[] }>()
@@ -415,7 +425,7 @@ export async function readCompanySources(files: File[]): Promise<CompanyImportRe
   const equipmentRows: DataRow[] = []
   const motorGradeByEquipmentId = new Map<string, string>()
   for (const [key, motor] of orderedMotors) {
-    const equipmentId = `EQ-${String(equipmentRows.length + 1).padStart(4, '0')}`
+    const equipmentId = `EQ-${String(equipmentNumbers.get(key)).padStart(4, '0')}`
     const masterValue = (...aliases: string[]): unknown => valueAt(motors, motor.master, ...aliases)
     const tag = motor.tag
     equipmentIdByTag.set(key, equipmentId)
@@ -731,6 +741,7 @@ export async function readCompanySources(files: File[]): Promise<CompanyImportRe
   const gradeReviewCount = scheduleRows.filter((row) => row['Equipment ID'] && row['Overhaul Class'] === 'Grade review').length
   const warnings = [
     'Equipment counts use unique tags from the motor database; the source does not provide a consistent active/in-service flag to confirm the operating motor population.',
+    ...(allMotorRows.length > motorRows.length ? [`${equipmentNumbers.size - motorsByTag.size} motors in area ${excludedAreas.join(', ')} were left out.`] : []),
     ...(duplicateMotorTagRows ? [`${duplicateMotorTagRows} duplicate motor-database rows were consolidated by equipment tag.`] : []),
     ...(ambiguousScheduleTagCount ? [`${ambiguousScheduleTagCount} overhaul tags were not linked because punctuation-insensitive tag matching had multiple motor candidates.`] : []),
     ...(unlinkedScheduleCount ? [`${unlinkedScheduleCount} overhaul records have tags not found in the motor database; they remain in the overhaul register without an equipment link.`] : []),

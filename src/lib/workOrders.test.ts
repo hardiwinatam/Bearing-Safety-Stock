@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { emptyWorkbook } from '../data/sheets'
-import { completeWorkOrder } from './workOrders'
+import { formatBearingList } from './bearingList'
+import { calculateSafetyStock } from './safetyStock'
+import { completeWorkOrder, motorBearings } from './workOrders'
 import type { DataRow } from '../types'
 
 function completionData(): ReturnType<typeof emptyWorkbook> {
@@ -105,5 +107,67 @@ describe('work order completion', () => {
 
     expect(result.updates).toBeNull()
     expect(result.error).toContain('Grade A motors must use the SDM')
+  })
+})
+
+describe('work order bearing list', () => {
+  const plain = { ...completion, spareMotorId: '', spareMotorQuantity: 0 }
+
+  function withThirdBearing(): ReturnType<typeof completionData> {
+    const data = completionData()
+    data.Bearing_Master.push({ 'Bearing ID': 'BRG 3', 'Bearing Code': '6308 ZZ' })
+    data.Inventory.push({ 'Inventory ID': 'INV-3', 'Bearing ID': 'BRG 3', 'Quantity On Hand': 4, 'Quantity Reserved': 0, 'Quantity On Order': 0 })
+    return data
+  }
+
+  it('issues exactly the edited list: one bearing removed, one added', () => {
+    const data = withThirdBearing()
+    const order = { ...data.Work_Orders[0], 'Bearing List': formatBearingList([{ bearingId: 'BRG-1', quantity: 1 }, { bearingId: 'BRG 3', quantity: 2 }]) }
+    const result = completeWorkOrder(data, order, plain)
+    expect(result.error).toBeNull()
+    expect(result.updates?.Inventory?.map((row) => row['Quantity On Hand'])).toEqual([4, 3, 2])
+    expect(result.updates?.Maintenance_History?.map((row) => [row['Bearing Code'], row['Quantity Replaced']])).toEqual([['6305', 1], ['6308 ZZ', 2]])
+    expect(result.updates?.Work_Orders?.[0]['Bearing List']).toBe('BRG-1 x1; BRG 3 x2')
+  })
+
+  it('completes an overhaul without bearings and does not count the motor list as used', () => {
+    const data = completionData()
+    const result = completeWorkOrder(data, { ...data.Work_Orders[0], 'Bearing List': formatBearingList([]) }, plain)
+    expect(result.error).toBeNull()
+    expect(result.updates?.Stock_Transactions).toHaveLength(0)
+    const after = { ...data, ...result.updates } as typeof data
+    expect(calculateSafetyStock(after, '95%', new Date(2027, 1, 1)).map((row) => row.totalHistoricalDemand)).toEqual([0, 0])
+  })
+
+  it('lets a motor without a clear stock bearing be completed once a bearing is chosen', () => {
+    const data = withThirdBearing()
+    data.Bearing_Mapping[1]['Bearing ID'] = 'OBS-BRG-0001'
+    data.Bearing_Master.push({ 'Bearing ID': 'OBS-BRG-0001', 'Bearing Code': '6308' })
+    expect(motorBearings(data, 'EQ-1')).toMatchObject({ items: [{ bearingId: 'BRG-1', quantity: 2 }], unresolved: [{ position: 'Fan Side', label: '6308' }] })
+    expect(completeWorkOrder(data, data.Work_Orders[0], plain).error).toContain('Choose the bearings')
+    expect(completeWorkOrder(data, { ...data.Work_Orders[0], 'Bearing List': 'BRG-1 x2; BRG 3 x1' }, plain).error).toBeNull()
+  })
+
+  it('refuses more than the stock, unknown bearings, and unreadable lists', () => {
+    const data = completionData()
+    for (const list of ['BRG-1 x6', 'BRG-9 x1', 'two of 6305', 'BRG-1 x0']) {
+      expect(completeWorkOrder(data, { ...data.Work_Orders[0], 'Bearing List': list }, plain)).toMatchObject({ updates: null, error: expect.any(String) })
+    }
+  })
+
+  it('releases the reservation of a bearing that was taken off the list', () => {
+    const data = completionData()
+    data.Stock_Transactions = [{ 'Transaction ID': 'R1', 'Item Type': 'Bearing', 'Bearing ID': 'BRG-2', 'Transaction Type': 'Reservation', Quantity: 1, 'Work Order ID': 'WO-1' }]
+    data.Inventory[1]['Quantity Reserved'] = 1
+    const result = completeWorkOrder(data, { ...data.Work_Orders[0], 'Bearing List': 'BRG-1 x2' }, plain)
+    expect(result.updates?.Inventory?.map((row) => [row['Quantity On Hand'], row['Quantity Reserved']])).toEqual([[3, 0], [3, 0]])
+  })
+
+  it('counts the edited list as planned demand', () => {
+    const data = withThirdBearing()
+    data.Equipment_Master[0]['Motor Grade'] = 'B'
+    data.Work_Orders[0]['Bearing List'] = 'BRG 3 x2'
+    const planned = calculateSafetyStock(data, '95%', new Date(2026, 11, 27)).map((row) => [row.bearingId, row.plannedDemand])
+    expect(planned).toEqual([['BRG-1', 0], ['BRG-2', 0], ['BRG 3', 2]])
   })
 })

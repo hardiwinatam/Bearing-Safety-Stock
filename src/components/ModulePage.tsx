@@ -2,12 +2,14 @@ import { useMemo, useState, type FormEvent } from 'react'
 import { ArrowDownToLine, ArrowLeftRight, Check, Download, FileSpreadsheet, Plus, Search, Trash2, X } from 'lucide-react'
 import { useWorkspace } from '../context/useWorkspace'
 import { columnsBySheet, idColumnBySheet } from '../data/sheets'
+import { isOverhaul, parseBearingList } from '../lib/bearingList'
 import { isInductionMotor, overhaulClassFromMotorGrade } from '../lib/equipment'
 import { findScheduleForOrder } from '../lib/safetyStock'
 import { validateRows, validateWorkOrderRename } from '../lib/validation'
 import { localDateValue, sameRow } from '../lib/values'
 import { reconcileStockTransaction } from '../lib/inventory'
 import { availableCompatibleSpareMotors, completeWorkOrder, getWorkOrderBearingDemand } from '../lib/workOrders'
+import { BearingListEditor } from './BearingListEditor'
 import { SafetyStockPanel } from './SafetyStockPanel'
 import type { DataRow, SheetDefinition } from '../types'
 
@@ -94,6 +96,13 @@ function newRecordId(sheetName: string, existing: Set<string>): string {
   }
 }
 
+function bearingListText(order: DataRow, codes: Map<string, string>): string {
+  const { items, error } = parseBearingList(order['Bearing List'])
+  if (error) return String(order['Bearing List'])
+  if (!items) return 'Motor list'
+  return items.map((item) => `${item.quantity} × ${codes.get(item.bearingId) || item.bearingId}`).join('; ') || 'No bearings'
+}
+
 function makeRecord(columns: string[], idColumn: string, id: string): DataRow {
   const todayColumns = ['Transaction Date', 'Last Updated']
   return Object.fromEntries(columns.map((column) => {
@@ -136,7 +145,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
     : sheetName === 'Safety_Stock_Analysis'
       ? 'Plan bearing stock from motor specifications, overhaul history, inventory, and shutdown timing.'
       : sheetName === 'Work_Orders'
-        ? 'Select an induction motor; its bearing requirements are previewed from the mapping before the overhaul.'
+        ? 'Select an induction motor, then check its bearings. You can remove bearings or add others.'
       : definition.description
   const completionDemand = completingWorkOrder
     ? getWorkOrderBearingDemand(data, completingWorkOrder)
@@ -153,10 +162,14 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
   )
   const formColumns = sheetName === 'Work_Orders' && !editing
     ? columns.filter((column) => ['Work Order ID', 'Equipment ID', 'Maintenance Category', 'Maintenance Type', 'Planned Date', 'Remarks'].includes(column))
-    : columns.filter((column) => column !== 'Received From Order')
-  const createWorkOrderPreview = sheetName === 'Work_Orders' && !editing && form['Equipment ID']
-    ? getWorkOrderBearingDemand(data, { ...form, 'Maintenance Type': 'Overhaul' })
-    : null
+    : columns.filter((column) => column !== 'Received From Order' && column !== 'Bearing List'
+      // The bearing list replaced these two. They are shown only for older orders that use them.
+      && (!['Required Bearing', 'Required Quantity'].includes(column) || sheetName !== 'Work_Orders' || Boolean(form[column])))
+  const showBearingList = sheetName === 'Work_Orders' && isOverhaul(form)
+    && !['completed', 'cancelled'].includes(String(form['Maintenance Status'] ?? '').toLowerCase())
+    && isInductionMotor((data.Equipment_Master ?? []).find((row) => row['Equipment ID'] === form['Equipment ID'])?.['Equipment Type'])
+  const bearingCodes = useMemo(() => new Map((data.Bearing_Master ?? [])
+    .map((row) => [String(row['Bearing ID'] ?? ''), String(row['Bearing Code'] ?? '')])), [data.Bearing_Master])
   const approvedRecommendations = (data.Spare_Compatibility ?? []).filter((compatibility) =>
     String(compatibility['Approval Status'] ?? '').toLowerCase() === 'approved'
     && String(compatibility['Operational Suitability'] ?? '').toLowerCase() === 'suitable'
@@ -448,8 +461,8 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
         </div>
         <div className="table-scroll"><table className="data-table register-table"><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}{!reports && <th className="actions-heading">ACTIONS</th>}</tr></thead>
           <tbody>{visibleRows.map((row, index) => <tr key={String(row[idColumn] ?? index)}>{columns.map((column) => {
-            const value = sheetName === 'Work_Orders' && !String(row['Required Bearing'] ?? '').trim()
-              ? column === 'Required Bearing' ? 'From motor mapping' : column === 'Required Quantity' ? 'Auto' : display(row[column])
+            const value = sheetName === 'Work_Orders' && column === 'Bearing List'
+              ? bearingListText(row, bearingCodes)
               : display(row[column])
             return <td key={column}>{column.includes('Status') ? <span className={`status-pill ${String(row[column] ?? '').toLowerCase().includes('verif') || String(row[column] ?? '').toLowerCase() === 'available' || String(row[column] ?? '').toLowerCase() === 'in service' ? 'status-healthy' : String(row[column] ?? '').toLowerCase().includes('unident') || String(row[column] ?? '').toLowerCase().includes('pending') ? 'status-warning' : 'status-neutral'}`}>{value}</span> : <span title={value}>{value}</span>}</td>
           })}{!reports && <td className="row-actions">{sheetName === 'Work_Orders' && String(row['Maintenance Type'] ?? '').toLowerCase().includes('overhaul') && !['completed', 'cancelled'].includes(String(row['Maintenance Status'] ?? '').toLowerCase()) && <button className="complete-action" onClick={() => openCompleteWorkOrder(row)}><Check size={12} /> Complete & issue</button>}<button onClick={() => openEdit(row)}>Edit</button><button className="delete-action" onClick={() => remove(row)} aria-label={`Delete ${String(row[idColumn] ?? 'record')}`} title="Delete"><Trash2 size={14} /></button></td>}</tr>)}
@@ -457,7 +470,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
         </table></div>
         <div className="table-footer"><span>Showing <strong>{visibleRows.length}</strong> records</span><span>Changes are saved on this device</span></div>
       </section>}
-      {!reports && <div className="module-rule"><ArrowLeftRight size={16} /><span>{sheetName === 'Work_Orders' ? 'Create an overhaul order with its motor and planned date. When finished, choose Complete & issue to create linked history and bearing/spare-motor stock transactions in one save. Mapped bearing stock is required; any spare motor issued must be approved as compatible.' : sheetName === 'Overhaul_Schedule' ? 'Daily overhauls follow their year/date schedule. SDM demand stays conditional until a plant shutdown is planned; enter a year (YYYY) or exact date in Planned Shutdown.' : sheetName === 'Bearing_Mapping' ? 'Identified bearing links contribute to forecasts even while verification is pending; verify them before procurement.' : sheetName === 'Stock_Transactions' ? 'Transactions can move Bearing or Spare Motor stock in/out. Stock In is taken off the open order quantity first; use a Stock Adjustment for returned stock. Stock availability is checked before saving; signed adjustments require an Authorized By entry.' : sheetName === 'Spare_Compatibility' ? 'Spare recommendations require an approved compatibility assessment across electrical and mechanical factors.' : 'Changes stay on this device until you export the workbook.'}</span></div>}
+      {!reports && <div className="module-rule"><ArrowLeftRight size={16} /><span>{sheetName === 'Work_Orders' ? 'Create an overhaul order with its motor and planned date. When finished, choose Complete & issue to create linked history and bearing/spare-motor stock transactions in one save. Exactly the bearings in the order\'s list are taken out of stock; you can remove or add bearings until then. Any spare motor issued must be approved as compatible.' : sheetName === 'Overhaul_Schedule' ? 'Daily overhauls follow their year/date schedule. SDM demand stays conditional until a plant shutdown is planned; enter a year (YYYY) or exact date in Planned Shutdown.' : sheetName === 'Bearing_Mapping' ? 'Identified bearing links contribute to forecasts even while verification is pending; verify them before procurement.' : sheetName === 'Stock_Transactions' ? 'Transactions can move Bearing or Spare Motor stock in/out. Stock In is taken off the open order quantity first; use a Stock Adjustment for returned stock. Stock availability is checked before saving; signed adjustments require an Authorized By entry.' : sheetName === 'Spare_Compatibility' ? 'Spare recommendations require an approved compatibility assessment across electrical and mechanical factors.' : 'Changes stay on this device until you export the workbook.'}</span></div>}
       {editing !== null || (form && Object.keys(form).length > 0) ? (Object.keys(form).length > 0 && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setForm({}); setEditing(null) } }}>
         <form className="record-modal" onSubmit={save}>
           <div className="modal-header"><div><span className="eyebrow">{editing ? 'UPDATE RECORD' : sheetName === 'Work_Orders' ? 'NEW WORK ORDER' : 'NEW ENTRY'}</span><h2>{editing ? `Edit ${definition.label.toLowerCase()}` : sheetName === 'Work_Orders' ? 'Create overhaul work order' : `Add ${definition.label.toLowerCase()}`}</h2></div><button type="button" className="icon-button light" onClick={() => { setForm({}); setEditing(null) }} aria-label="Close"><X size={18} /></button></div>
@@ -475,6 +488,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
                     setForm((current) => ({
                       ...current,
                       [column]: event.target.value,
+                      'Bearing List': '',
                       'Maintenance Category': defaultMaintenanceCategory(equipment),
                     }))
                   }}><option value="">Select induction motor</option>{(data.Equipment_Master ?? []).filter((equipment) => isInductionMotor(equipment['Equipment Type'])).map((equipment) => <option key={String(equipment['Equipment ID'])} value={String(equipment['Equipment ID'])}>{String(equipment['Equipment Tag'] || equipment['Equipment Name'] || 'Motor')} · {String(equipment['Equipment ID'])}{equipment['Equipment Name'] ? ` · ${String(equipment['Equipment Name'])}` : ''}</option>)}</select>
@@ -482,9 +496,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
                   ? <select required={required} value={String(form[column] ?? '')} onChange={(event) => setForm((current) => ({
                     ...current,
                     [column]: event.target.value,
-                    ...(sheetName === 'Work_Orders' && !editing && column === 'Equipment ID'
-                      ? { 'Maintenance Category': defaultMaintenanceCategory(data.Equipment_Master?.find((row) => String(row['Equipment ID'] ?? '') === event.target.value)) }
-                      : {}),
+                    ...(sheetName === 'Work_Orders' && column === 'Equipment ID' ? { 'Bearing List': '' } : {}),
                     ...(sheetName === 'Stock_Transactions' && column === 'Item Type'
                       ? event.target.value === 'Bearing' ? { 'Spare Motor ID': '' } : { 'Bearing ID': '' }
                       : {}),
@@ -492,16 +504,13 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
                   : <input required={required} type={inputType(column)} value={String(form[column] ?? '')} onChange={(event) => setForm((current) => ({ ...current, [column]: event.target.type === 'number' ? (event.target.value === '' ? '' : Number(event.target.value)) : event.target.value }))} placeholder={`Enter ${column.toLowerCase()}`} />}
             </label>
           })}</div>
-          {createWorkOrderPreview && <div className="completion-bearing-list create-bearing-preview">
-            <strong>Bearings used by this motor (from its mapping)</strong>
-            <span className="field-hint">The mapped bearings and quantities will be issued automatically when you complete the overhaul.</span>
-            {createWorkOrderPreview.error
-              ? <div className="inline-message inline-error" role="alert">{createWorkOrderPreview.error}</div>
-              : createWorkOrderPreview.items.map((item) => {
-                const inventory = (data.Inventory ?? []).find((row) => String(row['Bearing ID'] ?? '') === item.bearingId)
-                return <div key={item.bearingId}><span>{item.bearingCode}</span><strong>{item.quantity} required · {Number(inventory?.['Quantity On Hand'] ?? 0)} on hand</strong></div>
-              })}
-          </div>}
+          {showBearingList && <BearingListEditor
+            key={String(form['Equipment ID'])}
+            data={data}
+            equipmentId={String(form['Equipment ID'])}
+            value={String(form['Bearing List'] ?? '')}
+            onChange={(list) => setForm((current) => ({ ...current, 'Bearing List': list, 'Required Bearing': '', 'Required Quantity': '' }))}
+          />}
           {error && <div className="inline-message inline-error">{error}</div>}
           <div className="modal-footer"><span>Fields marked <i>*</i> are required</span><button type="button" className="button button-muted" onClick={() => { setForm({}); setEditing(null) }}>Cancel</button><button className="button button-primary" type="submit">{editing ? 'Save changes' : sheetName === 'Work_Orders' ? 'Create work order' : 'Add record'}</button></div>
         </form>
@@ -515,15 +524,13 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
         <form className="record-modal work-order-completion-modal" onSubmit={finishWorkOrder}>
           <div className="modal-header"><div><span className="eyebrow">OVERHAUL COMPLETE</span><h2>Complete work order</h2><p>{String(completingWorkOrder['Work Order ID'])} · {String(completionEquipment?.['Equipment Tag'] || completingWorkOrder['Equipment ID'])} · {String(completingWorkOrder['Equipment ID'])}</p></div><button type="button" className="icon-button light" onClick={() => { setCompletingWorkOrder(null); setError('') }} aria-label="Close"><X size={18} /></button></div>
           <p className="completion-explainer">Confirm the actual date and bearing issue. The system will link the work order, maintenance history, and stock transactions in one save.</p>
-          <div className="completion-bearing-list">
-            <strong>Mapped bearings to issue</strong>
-            {completionDemand?.error
-              ? <div className="inline-message inline-error" role="alert">{completionDemand.error}</div>
-              : completionDemand?.items.map((item) => {
-                const inventory = (data.Inventory ?? []).find((row) => String(row['Bearing ID'] ?? '') === item.bearingId)
-                return <div key={item.bearingId}><span>{item.bearingCode}</span><strong>{item.quantity} required · {Number(inventory?.['Quantity On Hand'] ?? 0)} on hand</strong></div>
-              })}
-          </div>
+          <BearingListEditor
+            data={data}
+            equipmentId={String(completingWorkOrder['Equipment ID'] ?? '')}
+            value={String(completingWorkOrder['Bearing List'] ?? '')}
+            onChange={(list) => setCompletingWorkOrder({ ...completingWorkOrder, 'Bearing List': list, 'Required Bearing': '', 'Required Quantity': '' })}
+          />
+          {completionDemand?.error && <div className="inline-message inline-error" role="alert">{completionDemand.error}</div>}
           <div className="form-grid">
             <label className="form-field"><span>Actual completion date<i>*</i></span><input type="date" required value={completionDate} onChange={(event) => setCompletionDate(event.target.value)} /></label>
             <label className="form-field"><span>Maintenance category<i>*</i></span><select required value={completionCategory} onChange={(event) => setCompletionCategory(event.target.value)}><option value="">Select category</option>{completionCategoryOptions.map((option) => <option key={option}>{option}</option>)}</select></label>

@@ -1,3 +1,4 @@
+import { formatBearingList, parseBearingList } from './bearingList'
 import { isInductionMotor, overhaulClassFromMotorGrade } from './equipment'
 import { reconcileStockTransaction } from './inventory'
 import { findScheduleForOrder, reservedForOrder } from './safetyStock'
@@ -31,6 +32,35 @@ function uniqueId(prefix: string, value: string, existing: Set<string>): string 
   return candidate
 }
 
+/** The motor's own bearings that can be issued from stock, and the positions that still need a choice. */
+export function motorBearings(data: WorkbookData, equipmentId: string): {
+  items: WorkOrderBearingDemand[]
+  unresolved: Array<{ position: string; label: string }>
+} {
+  const codes = new Map((data.Bearing_Master ?? [])
+    .map((bearing) => [String(bearing['Bearing ID'] ?? ''), String(bearing['Bearing Code'] ?? '').trim()]))
+  const stocked = new Set((data.Inventory ?? []).map((row) => String(row['Bearing ID'] ?? '').trim()))
+  const items = new Map<string, WorkOrderBearingDemand>()
+  const unresolved: Array<{ position: string; label: string }> = []
+  for (const mapping of data.Bearing_Mapping ?? []) {
+    if (String(mapping['Equipment ID'] ?? '') !== equipmentId) continue
+    const bearingId = String(mapping['Bearing ID'] ?? '').trim()
+    const bearingCode = codes.get(bearingId) ?? ''
+    const quantity = Number(mapping['Quantity per Position'])
+    if (String(mapping['Identification Status'] ?? '').trim().toLowerCase() === 'unidentified'
+      || String(mapping['Verification Status'] ?? '').trim().toLowerCase() === 'rejected'
+      || bearingId.startsWith('OBS-BRG-') || !bearingCode || !stocked.has(bearingId)
+      || !Number.isInteger(quantity) || quantity <= 0) {
+      unresolved.push({ position: String(mapping['Bearing Position'] ?? ''), label: bearingCode })
+      continue
+    }
+    const current = items.get(bearingId) ?? { bearingId, bearingCode, quantity: 0 }
+    current.quantity += quantity
+    items.set(bearingId, current)
+  }
+  return { items: [...items.values()], unresolved }
+}
+
 export function getWorkOrderBearingDemand(
   data: WorkbookData,
   workOrder: DataRow,
@@ -44,6 +74,15 @@ export function getWorkOrderBearingDemand(
 
   const bearingById = new Map((data.Bearing_Master ?? [])
     .map((bearing) => [String(bearing['Bearing ID'] ?? ''), String(bearing['Bearing Code'] ?? '').trim()]))
+  const list = parseBearingList(workOrder['Bearing List'])
+  if (list.error) return { items: [], error: list.error }
+  if (list.items) {
+    const stocked = new Set((data.Inventory ?? []).map((row) => String(row['Bearing ID'] ?? '').trim()))
+    const missing = list.items.find((item) => !bearingById.get(item.bearingId) || !stocked.has(item.bearingId))
+    if (missing) return { items: [], error: `Bearing ${bearingById.get(missing.bearingId) || missing.bearingId} has no stock record. Remove it from the list or add its inventory record first.` }
+    return { items: list.items.map((item) => ({ ...item, bearingCode: bearingById.get(item.bearingId) ?? '' })), error: null }
+  }
+
   const demandById = new Map<string, WorkOrderBearingDemand>()
   for (const mapping of data.Bearing_Mapping ?? []) {
     if (String(mapping['Equipment ID'] ?? '') !== equipmentId) continue
@@ -51,7 +90,7 @@ export function getWorkOrderBearingDemand(
     const identification = String(mapping['Identification Status'] ?? '').trim().toLowerCase()
     const verification = String(mapping['Verification Status'] ?? '').trim().toLowerCase()
     if (identification === 'unidentified' || verification === 'rejected' || bearingId.startsWith('OBS-BRG-')) {
-      return { items: [], error: `Resolve the unidentified or rejected bearing mapping for ${String(equipment['Equipment Tag'] || equipmentId)} before completing this overhaul.` }
+      return { items: [], error: `The motor data for ${String(equipment['Equipment Tag'] || equipmentId)} does not say which stock bearing fits every position. Choose the bearings in the list.` }
     }
     const bearingCode = bearingById.get(bearingId)
     if (!bearingId || !bearingCode) {
@@ -166,12 +205,16 @@ export function completeWorkOrder(
 
   const existingHistoryIds = new Set((data.Maintenance_History ?? []).map((row) => String(row['History ID'] ?? '')))
   const existingTransactionIds = new Set((data.Stock_Transactions ?? []).map((row) => String(row['Transaction ID'] ?? '')))
-  const releases: DataRow[] = demand.items.flatMap((item) => {
-    const reserved = reservedForOrder(data.Stock_Transactions ?? [], workOrderId, item.bearingId)
+  // Every reservation for this order is released, also for a bearing that was taken off its list.
+  const reservedIds = new Set((data.Stock_Transactions ?? [])
+    .filter((row) => String(row['Work Order ID'] ?? '').trim() === workOrderId)
+    .map((row) => String(row['Bearing ID'] ?? '').trim()).filter(Boolean))
+  const releases: DataRow[] = [...reservedIds].flatMap((bearingId) => {
+    const reserved = reservedForOrder(data.Stock_Transactions ?? [], workOrderId, bearingId)
     return reserved > 0 ? [{
-      'Transaction ID': uniqueId('TXN', `${workOrderId}-${item.bearingId}-release`, existingTransactionIds),
+      'Transaction ID': uniqueId('TXN', `${workOrderId}-${bearingId}-release`, existingTransactionIds),
       'Item Type': 'Bearing',
-      'Bearing ID': item.bearingId,
+      'Bearing ID': bearingId,
       'Spare Motor ID': '',
       'Transaction Type': 'Release Reservation',
       Quantity: reserved,
@@ -179,7 +222,7 @@ export function completeWorkOrder(
       'Transaction Date': completion.actualDate,
       'Storage Location': '',
       'Authorized By': '',
-      Remarks: `Reservation used by work order ${workOrderId}.`,
+      Remarks: `Reservation closed by work order ${workOrderId}.`,
     }] : []
   })
   const transactions: DataRow[] = releases.concat(demand.items.map((item) => ({
@@ -229,7 +272,8 @@ export function completeWorkOrder(
 
   const maintenanceHistory = [
     ...(data.Maintenance_History ?? []),
-    ...demand.items.map((item) => ({
+    // An overhaul without new bearings still gets one history record, with a quantity of 0.
+    ...(demand.items.length ? demand.items : [{ bearingId: 'none', bearingCode: '', quantity: 0 }]).map((item) => ({
       'History ID': uniqueId('HIST', `${workOrderId}-${item.bearingId}`, existingHistoryIds),
       'Equipment ID': equipmentId,
       'Maintenance Category': completion.maintenanceCategory,
@@ -246,7 +290,7 @@ export function completeWorkOrder(
   ]
   const workOrders = (data.Work_Orders ?? []).map((row) =>
     String(row['Work Order ID'] ?? '') === workOrderId
-      ? { ...row, 'Maintenance Status': 'Completed', 'Maintenance Category': completion.maintenanceCategory, 'Actual Date': completion.actualDate }
+      ? { ...row, 'Maintenance Status': 'Completed', 'Maintenance Category': completion.maintenanceCategory, 'Actual Date': completion.actualDate, 'Bearing List': formatBearingList(demand.items) }
       : row,
   )
   const completedSchedule = findScheduleForOrder(workOrder, data.Overhaul_Schedule ?? [])

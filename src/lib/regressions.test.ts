@@ -195,6 +195,27 @@ describe('workbooks', () => {
     expect(data.Bearing_Mapping[0]['Bearing ID'] === 'BRG1').toBe(linked)
   })
 
+  it('leaves out motors in area PET without renumbering the others', async () => {
+    const book = (name: string, rows: unknown[][]): File => {
+      const workbook = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), 'Data')
+      return new File([XLSX.write(workbook, { bookType: 'xlsx', type: 'array' })], name)
+    }
+    const { data, warnings } = await readCompanySources([
+      book('stock.xlsx', [['Code', 'Item Name', 'Stok Akhir'], ['BRG1', '6312 ZZ NSK', 3]]),
+      book('motors.xlsx', [
+        ['Tag Number', 'Area', 'Manufacture', 'Bearing (Coupling)', 'Bearing (Fan)', 'Type Motor'],
+        ['A-1', 'PET', 'X', '6312 ZZ', '', 'Induction'],
+        ['B-1', 'UTT', 'X', '6312 ZZ', '', 'Induction'],
+      ]),
+      book('overhaul.xlsx', [['Tag No.', 'Last Execute', 'Next Execute', 'Cycle', 'Daily/SDM'], ['B-1', '2023', '2027', '4', 'Daily']]),
+    ])
+    expect(data.Equipment_Master.map((row) => [row['Equipment ID'], row['Equipment Tag']])).toEqual([['EQ-0002', 'B-1']])
+    expect(data.Bearing_Mapping).toHaveLength(1)
+    expect(data.Inventory).toHaveLength(1)
+    expect(warnings).toContain('1 motors in area PET were left out.')
+  })
+
   it('counts the year columns as finished overhauls, not the yearly plan, and closes demolished motors', async () => {
     const book = (name: string, rows: unknown[][]): File => {
       const workbook = XLSX.utils.book_new()
