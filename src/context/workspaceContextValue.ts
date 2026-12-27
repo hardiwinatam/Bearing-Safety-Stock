@@ -24,8 +24,12 @@ export interface WorkspaceContextValue {
   loadNewest: () => Promise<void>
   /** Asks for the password again. Changes made on this device stay saved. */
   lock: () => void
-  setSheetRows: (sheetName: string, rows: DataRow[]) => void
-  setSheetsRows: (updates: Partial<WorkbookData>) => void
+  /** `label` says what changed, for the Undo button. */
+  setSheetRows: (sheetName: string, rows: DataRow[], label: string) => void
+  setSheetsRows: (updates: Partial<WorkbookData>, label: string) => void
+  /** What Undo would turn back, or an empty string when there is nothing to undo. */
+  undoLabel: string
+  undo: () => void
   replaceWorkbook: (data: WorkbookData, sourceName: string) => void
   markExported: () => void
 }

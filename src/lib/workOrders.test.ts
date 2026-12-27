@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { emptyWorkbook } from '../data/sheets'
 import { formatBearingList } from './bearingList'
 import { calculateSafetyStock } from './safetyStock'
-import { completeWorkOrder, motorBearings } from './workOrders'
+import { completeWorkOrder, motorBearings, undoWorkOrderCompletion } from './workOrders'
 import type { DataRow } from '../types'
 
 function completionData(): ReturnType<typeof emptyWorkbook> {
@@ -169,5 +169,42 @@ describe('work order bearing list', () => {
     data.Work_Orders[0]['Bearing List'] = 'BRG 3 x2'
     const planned = calculateSafetyStock(data, '95%', new Date(2026, 11, 27)).map((row) => [row.bearingId, row.plannedDemand])
     expect(planned).toEqual([['BRG-1', 0], ['BRG-2', 0], ['BRG 3', 2]])
+  })
+})
+
+describe('undo a completed work order', () => {
+  it('puts the bearings, spare motor, reservation, history and schedule back exactly', () => {
+    const data = completionData()
+    data.Overhaul_Schedule[0]['Last Overhaul Year'] = '2022'
+    data.Work_Orders[0]['Maintenance Status'] = 'In Progress'
+    data.Spare_Motor[0].Quantity = 1
+    data.Stock_Transactions = [{ 'Transaction ID': 'R1', 'Item Type': 'Bearing', 'Bearing ID': 'BRG-1', 'Transaction Type': 'Reservation', Quantity: 2, 'Work Order ID': 'WO-1' }]
+    data.Inventory[0]['Quantity Reserved'] = 2
+    const done = completeWorkOrder(data, data.Work_Orders[0], { ...completion, spareMotorQuantity: 1 })
+    expect(done.error).toBeNull()
+    const completed = { ...data, ...done.updates } as typeof data
+    const undone = undoWorkOrderCompletion(completed, completed.Work_Orders[0])
+    expect(undone.error).toBeNull()
+    expect(undone.updates?.Inventory?.map((row) => [row['Quantity On Hand'], row['Quantity Reserved']])).toEqual([[5, 2], [3, 0]])
+    expect(undone.updates?.Spare_Motor?.[0]).toMatchObject({ Quantity: 1, 'Availability Status': 'Available' })
+    expect(undone.updates?.Stock_Transactions).toEqual(data.Stock_Transactions)
+    expect(undone.updates?.Maintenance_History).toHaveLength(0)
+    expect(undone.updates?.Overhaul_Schedule?.[0]).toMatchObject({ 'Schedule Status': 'Planned', 'Last Overhaul Date': '', 'Last Overhaul Year': '2022' })
+    expect(undone.updates?.Work_Orders?.[0]).toMatchObject({ 'Maintenance Status': 'In Progress', 'Actual Date': '' })
+    const again = { ...completed, ...undone.updates } as typeof data
+    expect(completeWorkOrder(again, again.Work_Orders[0], { ...completion, spareMotorQuantity: 1 }).error).toBeNull()
+  })
+
+  it('leaves other orders, hand-made transactions and a later changed schedule alone', () => {
+    const data = completionData()
+    const completed = { ...data, ...completeWorkOrder(data, data.Work_Orders[0], { ...completion, spareMotorId: '' }).updates } as typeof data
+    completed.Stock_Transactions = [...completed.Stock_Transactions,
+      { 'Transaction ID': 'TXN-261227-ABCD', 'Item Type': 'Bearing', 'Bearing ID': 'BRG-1', 'Transaction Type': 'Stock Out', Quantity: 1, 'Work Order ID': 'WO-1' },
+      { 'Transaction ID': 'TXN-WO-11-BRG-1', 'Item Type': 'Bearing', 'Bearing ID': 'BRG-1', 'Transaction Type': 'Stock Out', Quantity: 1, 'Work Order ID': 'WO-11' }]
+    completed.Overhaul_Schedule = [{ ...completed.Overhaul_Schedule[0], 'Schedule Status': 'Planned', 'Next Overhaul Date': '2030-01-01' }]
+    const { updates } = undoWorkOrderCompletion(completed, completed.Work_Orders[0])
+    expect(updates?.Stock_Transactions?.map((row) => row['Transaction ID'])).toEqual(['TXN-261227-ABCD', 'TXN-WO-11-BRG-1'])
+    expect(updates?.Overhaul_Schedule).toEqual(completed.Overhaul_Schedule)
+    expect(undoWorkOrderCompletion(data, data.Work_Orders[0]).error).toContain('Only a completed')
   })
 })

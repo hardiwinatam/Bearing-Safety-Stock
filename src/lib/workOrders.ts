@@ -23,8 +23,13 @@ export interface WorkOrderCompletionResult {
   error: string | null
 }
 
+const idText = (value: string): string => value.replace(/[^a-z0-9-]/gi, '-').replace(/-+/g, '-')
+
+/** Start of the ID of every stock transaction that completing this order creates. */
+const transactionPrefix = (workOrderId: string): string => idText(`TXN-${workOrderId}-`)
+
 function uniqueId(prefix: string, value: string, existing: Set<string>): string {
-  const base = `${prefix}-${value}`.replace(/[^a-z0-9-]/gi, '-').replace(/-+/g, '-')
+  const base = idText(`${prefix}-${value}`)
   let candidate = base
   let suffix = 2
   while (existing.has(candidate)) candidate = `${base}-${suffix++}`
@@ -288,12 +293,29 @@ export function completeWorkOrder(
       'History Source': 'Work Order',
     })),
   ]
+  const completedSchedule = findScheduleForOrder(workOrder, data.Overhaul_Schedule ?? [])
+  // Kept on the order, so that the completion can be undone later.
+  const beforeCompletion = JSON.stringify({
+    status: workOrder['Maintenance Status'],
+    schedule: completedSchedule && {
+      'Schedule Status': completedSchedule['Schedule Status'] ?? '',
+      'Last Overhaul Date': completedSchedule['Last Overhaul Date'] ?? '',
+      'Last Overhaul Year': completedSchedule['Last Overhaul Year'] ?? '',
+    },
+  })
   const workOrders = (data.Work_Orders ?? []).map((row) =>
     String(row['Work Order ID'] ?? '') === workOrderId
-      ? { ...row, 'Maintenance Status': 'Completed', 'Maintenance Category': completion.maintenanceCategory, 'Actual Date': completion.actualDate, 'Bearing List': formatBearingList(demand.items) }
+      ? {
+        ...row,
+        'Maintenance Status': 'Completed',
+        'Maintenance Category': completion.maintenanceCategory,
+        'Actual Date': completion.actualDate,
+        'Bearing List': formatBearingList(demand.items),
+        'Before Completion': beforeCompletion,
+        ...(completedSchedule ? { 'Schedule ID': completedSchedule['Schedule ID'] } : {}),
+      }
       : row,
   )
-  const completedSchedule = findScheduleForOrder(workOrder, data.Overhaul_Schedule ?? [])
   const schedules = (data.Overhaul_Schedule ?? []).map((schedule) =>
     schedule === completedSchedule
       ? { ...schedule, 'Schedule Status': 'Completed', 'Last Overhaul Date': completion.actualDate, 'Last Overhaul Year': completion.actualDate.slice(0, 4) }
@@ -310,5 +332,60 @@ export function completeWorkOrder(
       Overhaul_Schedule: schedules,
     },
     error: null,
+  }
+}
+
+/**
+ * Puts a completed work order back to how it was: its bearings and spare motor return to stock, and its
+ * history, stock transactions and schedule completion are removed. The bearing list stays on the order.
+ */
+export function undoWorkOrderCompletion(data: WorkbookData, workOrder: DataRow): WorkOrderCompletionResult {
+  const workOrderId = String(workOrder['Work Order ID'] ?? '').trim()
+  if (!workOrderId || String(workOrder['Maintenance Status'] ?? '').toLowerCase() !== 'completed') {
+    return { updates: null, error: 'Only a completed work order can be undone.' }
+  }
+  // Records that someone linked to the order by hand have another kind of ID and stay.
+  const prefix = transactionPrefix(workOrderId)
+  const issued = (data.Stock_Transactions ?? []).filter((row) => String(row['Work Order ID'] ?? '').trim() === workOrderId
+    && String(row['Transaction ID'] ?? '').startsWith(prefix))
+  let inventory = data.Inventory ?? []
+  let spareMotors = data.Spare_Motor ?? []
+  // Newest first: the stock must be back before its reservation can be restored.
+  for (const transaction of [...issued].reverse()) {
+    const reconciliation = reconcileStockTransaction(inventory, transaction, null, spareMotors)
+    if (reconciliation.error) return { updates: null, error: reconciliation.error }
+    inventory = reconciliation.inventory
+    spareMotors = reconciliation.spareMotors
+  }
+  const history = (data.Maintenance_History ?? []).filter((row) =>
+    String(row['Work Order ID'] ?? '').trim() !== workOrderId || row['History Source'] !== 'Work Order')
+  const before = parseBeforeCompletion(workOrder['Before Completion'])
+  const schedule = (data.Overhaul_Schedule ?? []).find((row) =>
+    workOrder['Schedule ID'] && row['Schedule ID'] === workOrder['Schedule ID'])
+  // A schedule that was changed after the completion is left as it is.
+  const restoreSchedule = before.schedule && schedule?.['Schedule Status'] === 'Completed'
+    && schedule['Last Overhaul Date'] === workOrder['Actual Date']
+  return {
+    updates: {
+      Work_Orders: (data.Work_Orders ?? []).map((row) => String(row['Work Order ID'] ?? '').trim() === workOrderId
+        ? { ...row, 'Maintenance Status': before.status, 'Actual Date': '', 'Before Completion': '' }
+        : row),
+      Maintenance_History: history,
+      Stock_Transactions: (data.Stock_Transactions ?? []).filter((row) => !issued.includes(row)),
+      Inventory: inventory,
+      Spare_Motor: spareMotors,
+      Overhaul_Schedule: (data.Overhaul_Schedule ?? []).map((row) =>
+        restoreSchedule && row === schedule ? { ...row, ...before.schedule } : row),
+    },
+    error: null,
+  }
+}
+
+function parseBeforeCompletion(value: unknown): { status: string; schedule: DataRow | null } {
+  try {
+    const parsed = JSON.parse(String(value ?? '')) as { status?: string; schedule?: DataRow | null }
+    return { status: parsed.status || 'Planned', schedule: parsed.schedule ?? null }
+  } catch {
+    return { status: 'Planned', schedule: null }
   }
 }

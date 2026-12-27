@@ -4,6 +4,7 @@ import { sheetNames, type WorkbookData } from '../types'
 import {
   deriveKey, fetchLockedData, openData, packWorkbook, unpackWorkbook, type LockedData, type PackedWorkbook,
 } from '../lib/builtInData'
+import { applyUndoStep, createUndoStep, undoLimit, type UndoStep } from '../lib/undo'
 import { WorkspaceContext, type WorkspaceContextValue } from './workspaceContextValue'
 
 const workspaceStorageKey = 'mcci-bearing-management-workspace-v1'
@@ -22,10 +23,12 @@ interface Workspace {
   /** Changes or an import since the built-in data was loaded. Exporting does not clear it. */
   edited: boolean
   builtInVersion: string
+  /** The latest changes, oldest first. */
+  undo: UndoStep[]
 }
 
 const emptyWorkspace = (): Workspace =>
-  ({ data: emptyWorkbook(), sourceName: emptySourceName, dirty: false, edited: false, builtInVersion: '' })
+  ({ data: emptyWorkbook(), sourceName: emptySourceName, dirty: false, edited: false, builtInVersion: '', undo: [] })
 
 function parseWorkspace(serialized: string): Workspace {
   const parsed = JSON.parse(serialized) as Partial<Workspace> & { sheets?: PackedWorkbook }
@@ -41,6 +44,7 @@ function parseWorkspace(serialized: string): Workspace {
     dirty: Boolean(parsed.dirty),
     edited: parsed.edited ?? hasRows,
     builtInVersion: parsed.builtInVersion ?? '',
+    undo: parsed.undo ?? [],
   }
 }
 
@@ -129,7 +133,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setWorkspace(saved)
       setNewerVersion(saved.builtInVersion === locked.version ? '' : locked.version)
     } else {
-      store({ data: opened.data, sourceName: opened.name, dirty: false, edited: false, builtInVersion: locked.version })
+      store({ data: opened.data, sourceName: opened.name, dirty: false, edited: false, builtInVersion: locked.version, undo: [] })
       setNewerVersion('')
     }
     setAccessError('')
@@ -238,6 +242,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('storage', followOtherTab)
   }, [])
 
+  const change = useCallback((updates: Partial<WorkbookData>, label: string) => {
+    const data = { ...workspace.data }
+    for (const [sheetName, rows] of Object.entries(updates)) {
+      if (rows) data[sheetName] = rows
+    }
+    const undo = [...workspace.undo, createUndoStep(workspace.data, data, label, workspace.edited)].slice(-undoLimit)
+    store({ ...workspace, data, dirty: true, edited: true, undo })
+  }, [workspace, store])
+
   const value = useMemo<WorkspaceContextValue>(() => ({
     data: workspace.data,
     dirty: workspace.dirty,
@@ -272,18 +285,24 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (!key || !await open(locked, key, true)) setAccess('locked')
     },
     lock,
-    setSheetRows: (sheetName, rows) =>
-      store({ ...workspace, data: { ...workspace.data, [sheetName]: rows }, dirty: true, edited: true }),
-    setSheetsRows: (updates) => {
-      const data = { ...workspace.data }
-      for (const [sheetName, rows] of Object.entries(updates)) {
-        if (rows) data[sheetName] = rows
-      }
-      store({ ...workspace, data, dirty: true, edited: true })
+    setSheetRows: (sheetName, rows, label) => change({ [sheetName]: rows }, label),
+    setSheetsRows: change,
+    undoLabel: workspace.undo.at(-1)?.label ?? '',
+    undo: () => {
+      const step = workspace.undo.at(-1)
+      if (!step) return
+      // Without other changes the device has the published data again, so there is nothing to export.
+      store({
+        ...workspace,
+        data: applyUndoStep(workspace.data, step),
+        dirty: step.edited,
+        edited: step.edited,
+        undo: workspace.undo.slice(0, -1),
+      })
     },
-    replaceWorkbook: (data, sourceName) => store({ ...workspace, data, sourceName, dirty: false, edited: true }),
+    replaceWorkbook: (data, sourceName) => store({ ...workspace, data, sourceName, dirty: false, edited: true, undo: [] }),
     markExported: () => store({ ...workspace, dirty: false }),
-  }), [workspace, persistenceError, access, accessError, lockedData, newerVersion, open, lock, store])
+  }), [workspace, persistenceError, access, accessError, lockedData, newerVersion, open, lock, store, change])
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
 }

@@ -4,7 +4,7 @@ import {
   Activity, AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpFromLine, Bell, Boxes, Cable, CalendarClock,
   ChartNoAxesCombined, CircleDot, ClipboardList, FileSpreadsheet,
   Factory, GitBranch, History, LayoutDashboard, LockKeyhole, Menu, ScanSearch, Settings,
-  ShieldCheck, X,
+  ShieldCheck, Undo2, X,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { sheetDefinitions } from '../data/sheets'
@@ -34,12 +34,13 @@ function publishedOn(version: string): string {
 export function AppShell() {
   const {
     data, dirty, sourceName, persistenceError, replaceWorkbook, markExported,
-    builtInVersion, newerVersion, loadNewest, lock, edited,
+    builtInVersion, newerVersion, loadNewest, lock, edited, undo, undoLabel,
   } = useWorkspace()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [notice, setNotice] = useState('')
   const [noticeError, setNoticeError] = useState(false)
   const [working, setWorking] = useState(false)
+  const [undoCount, setUndoCount] = useState(0)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const location = useLocation()
@@ -89,6 +90,14 @@ export function AppShell() {
 
   function loadNewestData() {
     if (window.confirm('Load the team data? The data and changes saved only on this device will be lost. Export them first if you need them.')) void loadNewest()
+  }
+
+  function undoLastChange() {
+    if (!window.confirm(`Undo the last change on this device?\n\n${undoLabel}`)) return
+    undo()
+    setNoticeError(false)
+    setNotice(`Undone: ${undoLabel}`)
+    setUndoCount((count) => count + 1)
   }
 
   function lockDevice() {
@@ -232,6 +241,7 @@ export function AppShell() {
           <div className="workbook-strip">
             <div className="workbook-info"><FileSpreadsheet size={16} /><span>{sourceName}</span>{dirty && <span className="unsaved-tag">Not exported yet</span>}</div>
             <div className="workbook-actions">
+              <button className="button button-muted button-small" disabled={!undoLabel} title={undoLabel ? `Undo: ${undoLabel}` : 'No changes to undo'} onClick={undoLastChange}><Undo2 size={15} /> Undo</button>
               <button className="button button-muted button-small" onClick={() => void exportTemplate()}><ArrowDownToLine size={15} /> Blank template</button>
               <input ref={inputRef} className="hidden-input" type="file" accept=".xlsx,.xls,.xlsm" multiple onChange={(event) => void importFiles(event.target.files)} />
               <button className="button button-muted button-small" disabled={working} onClick={() => inputRef.current?.click()}><ArrowUpFromLine size={15} /> {working ? 'Reading…' : 'Import Excel'}</button>
@@ -251,7 +261,8 @@ export function AppShell() {
           {sourceName === 'No company workbook loaded' && <div className="notice notice-info" role="status">
             No company data is loaded. Import the approved Excel workbook; this app does not contain real equipment or inventory records.
           </div>}
-          <Outlet />
+          {/* A new key closes messages about the change that was just undone. */}
+          <Outlet key={undoCount} />
           <footer className="page-footer"><span>© 2026 MCCI Electrical Section</span><span>Changes stay on this device until they are exported and published</span></footer>
         </main>
       </div>
