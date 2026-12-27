@@ -13,6 +13,7 @@ import { reconcileStockTransaction } from '../lib/inventory'
 import { availableCompatibleSpareMotors, completeWorkOrder, getWorkOrderBearingDemand, undoWorkOrderCompletion } from '../lib/workOrders'
 import { cleanInitials, nextWorkOrderId, readInitials, rememberInitials } from '../lib/workOrderId'
 import { BearingListEditor } from './BearingListEditor'
+import { newestFirst, olderTrackerRows } from '../lib/history'
 import { ItemPicker } from './ItemPicker'
 import { SafetyStockPanel } from './SafetyStockPanel'
 import type { DataRow, SheetDefinition } from '../types'
@@ -125,6 +126,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
   const [completionSpareMotorQuantity, setCompletionSpareMotorQuantity] = useState(1)
   const [showSourceRegister, setShowSourceRegister] = useState(false)
   const [targetEquipment, setTargetEquipment] = useState('All equipment')
+  const [showOlderHistory, setShowOlderHistory] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const sheetName = reports ? 'Equipment_Master' : definition.name
@@ -133,16 +135,21 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
   const idColumn = idColumnBySheet[sheetName as keyof typeof idColumnBySheet]
   // Only the app reads this column, when a completion is undone.
   const shownColumns = columns.filter((column) => column !== 'Before Completion')
+  const olderHistory = useMemo(() => sheetName === 'Maintenance_History' ? olderTrackerRows(rows) : new Set<DataRow>(), [rows, sheetName])
+  /** The rows that belong on this page, in the order that it shows them. */
+  const pageRows = useMemo(() => sheetName !== 'Maintenance_History' ? rows
+    : newestFirst(showOlderHistory ? rows : rows.filter((row) => !olderHistory.has(row))), [rows, sheetName, showOlderHistory, olderHistory])
   const itemNames = useMemo<Record<string, Map<string, string>>>(() => ({
     ...(sheetName === 'Bearing_Master' ? {} : { 'Bearing ID': new Map((data.Bearing_Master ?? []).map((row) => [String(row['Bearing ID'] ?? ''), bearingName(row)])) }),
     ...(sheetName === 'Spare_Motor' ? {} : { 'Spare Motor ID': new Map((data.Spare_Motor ?? []).map((row) => [String(row['Spare Motor ID'] ?? ''), spareName(row)])) }),
-  }), [data.Bearing_Master, data.Spare_Motor, sheetName])
+    ...(sheetName === 'Equipment_Master' ? {} : { 'Equipment ID': new Map((data.Equipment_Master ?? []).map((row) => [String(row['Equipment ID'] ?? ''), String(row['Equipment Tag'] || row['Equipment ID'] || '')])) }),
+  }), [data.Bearing_Master, data.Spare_Motor, data.Equipment_Master, sheetName])
   const visibleRows = useMemo(() => {
     const wanted = query.toLowerCase()
-    return rows.filter((row) => Object.entries(row).some(([column, cell]) =>
+    return pageRows.filter((row) => Object.entries(row).some(([column, cell]) =>
       String(cell ?? '').toLowerCase().includes(wanted)
       || itemNames[column]?.get(String(cell ?? ''))?.toLowerCase().includes(wanted)))
-  }, [rows, query, itemNames])
+  }, [pageRows, query, itemNames])
   const pageTitle = reports ? 'Reports & exports' : definition.label
   const pageDescription = reports
     ? 'Export a complete Excel workbook or download the current dataset as a CSV report.'
@@ -519,19 +526,23 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
       </section>}
       {(sheetName !== 'Safety_Stock_Analysis' || showSourceRegister) && <section className="panel table-panel">
         <div className="table-toolbar">
-          <div><h2>{reports ? 'Equipment report preview' : `${definition.label} register`}</h2><p>{visibleRows.length} of {rows.length} records {dirty && <span className="dirty-inline">· Not exported yet</span>}</p></div>
+          <div><h2>{reports ? 'Equipment report preview' : `${definition.label} register`}</h2><p>{visibleRows.length} of {pageRows.length} records {dirty && <span className="dirty-inline">· Not exported yet</span>}</p></div>
           <div className="table-tools"><label className="search-field"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search records..." /></label>{(embedded || sheetName === 'Safety_Stock_Analysis') && !reports && <button className="button button-primary button-small" onClick={openCreate}><Plus size={15} /> Add record</button>}{!reports && <button className="button button-muted button-small" onClick={exportCsv}><ArrowDownToLine size={15} /> CSV</button>}{!reports && <button className="button button-muted button-small" onClick={exportXlsx}><FileSpreadsheet size={15} /> Excel</button>}</div>
         </div>
         <div className="table-scroll"><table className="data-table register-table"><thead><tr>{shownColumns.map((column) => <th key={column}>{itemNames[column] ? itemLabels[column] : column}</th>)}{!reports && <th className="actions-heading">ACTIONS</th>}</tr></thead>
           <tbody>{visibleRows.map((row, index) => <tr key={String(row[idColumn] ?? index)}>{shownColumns.map((column) => {
             const value = sheetName === 'Work_Orders' && column === 'Bearing List'
               ? bearingListText(row, bearingCodes)
-              : itemNames[column]?.get(String(row[column] ?? '')) || display(row[column])
+              // Tracker records have a year but no exact date.
+              : column === 'Maintenance Date' && !row[column] ? display(row['Maintenance Year'])
+              : itemNames[column]?.get(String(row[column] ?? ''))
+                // A tracker row that is not linked to the equipment list still says which motor it was.
+                || (column === 'Equipment ID' && !row[column] ? display(row['Source Equipment Tag']) : display(row[column]))
             return <td key={column}>{column.includes('Status') ? <span className={`status-pill ${String(row[column] ?? '').toLowerCase().includes('verif') || String(row[column] ?? '').toLowerCase() === 'available' || String(row[column] ?? '').toLowerCase() === 'in service' ? 'status-healthy' : String(row[column] ?? '').toLowerCase().includes('unident') || String(row[column] ?? '').toLowerCase().includes('pending') ? 'status-warning' : 'status-neutral'}`}>{value}</span> : <span title={value}>{value}</span>}</td>
           })}{!reports && <td className="row-actions">{sheetName === 'Work_Orders' && String(row['Maintenance Type'] ?? '').toLowerCase().includes('overhaul') && !['completed', 'cancelled'].includes(String(row['Maintenance Status'] ?? '').toLowerCase()) && <button className="complete-action" onClick={() => openCompleteWorkOrder(row)}><Check size={12} /> Complete & issue</button>}{sheetName === 'Work_Orders' && isOverhaul(row) && String(row['Maintenance Status'] ?? '').toLowerCase() === 'completed' && <button className="complete-action" onClick={() => undoCompletion(row)}><Undo2 size={12} /> Undo completion</button>}<button onClick={() => openEdit(row)}>Edit</button><button className="delete-action" onClick={() => remove(row)} aria-label={`Delete ${String(row[idColumn] ?? 'record')}`} title="Delete"><Trash2 size={14} /></button></td>}</tr>)}
           {visibleRows.length === 0 && <tr><td className="empty-table" colSpan={columns.length + (reports ? 0 : 1)}>{query ? 'No matching records found.' : 'No records yet. Add a record or import your workbook.'}</td></tr>}</tbody>
         </table></div>
-        <div className="table-footer"><span>Showing <strong>{visibleRows.length}</strong> records</span><span>Changes are saved on this device</span></div>
+        <div className="table-footer"><span>Showing <strong>{visibleRows.length}</strong> records</span>{olderHistory.size > 0 && <span>{olderHistory.size.toLocaleString('en-US')} older overhauls {showOlderHistory ? 'are shown' : 'are kept for the stock calculation'} <button className="link-button" onClick={() => setShowOlderHistory((shown) => !shown)}>{showOlderHistory ? 'Hide' : 'Show'}</button></span>}<span>Changes are saved on this device</span></div>
       </section>}
       {!reports && <div className="module-rule"><ArrowLeftRight size={16} /><span>{sheetName === 'Work_Orders' ? 'Create an overhaul order with its motor and planned date. When finished, choose Complete & issue to create linked history and bearing/spare-motor stock transactions in one save. Exactly the bearings in the order\'s list are taken out of stock; you can remove or add bearings until then. Any spare motor issued must be approved as compatible. Undo completion puts everything back in stock.' : sheetName === 'Overhaul_Schedule' ? 'Daily overhauls follow their year/date schedule. SDM demand stays conditional until a plant shutdown is planned; enter a year (YYYY) or exact date in Planned Shutdown.' : sheetName === 'Bearing_Mapping' ? 'Identified bearing links contribute to forecasts even while verification is pending; verify them before procurement.' : sheetName === 'Stock_Transactions' ? 'Transactions can move Bearing or Spare Motor stock in/out. Stock In is taken off the open order quantity first; use a Stock Adjustment for returned stock. Stock availability is checked before saving; signed adjustments require an Authorized By entry.' : sheetName === 'Spare_Compatibility' ? 'Spare recommendations require an approved compatibility assessment across electrical and mechanical factors.' : 'Changes stay on this device until you export the workbook.'}</span></div>}
       {editing !== null || (form && Object.keys(form).length > 0) ? (Object.keys(form).length > 0 && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setForm({}); setEditing(null) } }}>
