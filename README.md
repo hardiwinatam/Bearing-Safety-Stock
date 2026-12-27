@@ -84,6 +84,8 @@ Forms pick bearings, spare motors and equipment by name in a search field (`src/
 
 **Purchase list** (`src/lib/purchasing.ts`) prints the bearings to buy. **Ordered** adds them to `Quantity On Order`, which takes them off the buy list; **Receive order** makes a Stock In record and takes the delivery off the order, also when only a part arrives.
 
+Beside the area filter, pages and Dashboard lists have a **Daily/SDM** filter (`src/lib/overhaulClasses.ts`, combined in `src/lib/listFilter.ts`). For motors it follows the motor grade, then the tracker; for work orders and history the maintenance category; for bearings the scheduled demand, as on the Safety stock page. Unclear motors are under *Grade review*.
+
 Pages and Dashboard lists have an area filter with the number of records per area (`src/lib/areas.ts`). The area comes from the motor database; the Overhaul forecast uses the tracker's `Source Area`. Bearings have no area of their own, so there the filter means "used by motors in this area". Spare motors have no usable area.
 
 Each page remembers its search and filters while the browser tab is open (`src/lib/usePageState.ts`), with a notice and a clear button while a search is on.

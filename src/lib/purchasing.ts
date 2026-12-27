@@ -2,6 +2,7 @@ import type { DataRow, WorkbookData } from '../types'
 import { bearingAreas } from './areas'
 import { bearingName } from './items'
 import { reconcileStockTransaction } from './inventory'
+import { demandClasses, type OverhaulClass } from './overhaulClasses'
 import { newRecordId } from './recordId'
 import { calculateSafetyStock, getBearingPurchaseAlerts } from './safetyStock'
 import { parseQuantity } from './values'
@@ -15,6 +16,7 @@ export interface PurchaseItem {
   onOrder: number
   target: number | null
   areas: string[]
+  classes: OverhaulClass[]
 }
 
 export type PurchaseResult = { updates: Partial<WorkbookData>; error: '' } | { updates: null; error: string }
@@ -35,11 +37,13 @@ export function purchaseLists(data: WorkbookData): { toBuy: PurchaseItem[]; onOr
   const byId = new Map(results.map((result) => [result.bearingId, result]))
   const item = (bearingId: string, toBuy: number): PurchaseItem => {
     const stock = stockRow(data, bearingId)
+    const result = byId.get(bearingId)
     return {
       bearingId, toBuy, name: names.get(bearingId) || bearingId,
       onHand: parseQuantity(stock?.['Quantity On Hand']) ?? 0,
       onOrder: parseQuantity(stock?.['Quantity On Order']) ?? 0,
-      target: byId.get(bearingId)?.stockingTarget ?? null,
+      target: result?.stockingTarget ?? null,
+      classes: result ? demandClasses(result) : ['none'],
       areas: [...areas.get(bearingId) ?? []].sort((left, right) => left.localeCompare(right, 'en', { numeric: true })),
     }
   }

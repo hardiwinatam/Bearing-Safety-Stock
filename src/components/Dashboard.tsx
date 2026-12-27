@@ -9,8 +9,10 @@ import {
 import { useWorkspace } from '../context/useWorkspace'
 import { isInductionMotor } from '../lib/equipment'
 import { OverhaulLists } from './OverhaulLists'
-import { allAreas, bearingAreas, countAreas, inArea, noArea } from '../lib/areas'
-import { AreaFilter } from './AreaFilter'
+import { allAreas, bearingAreas, noArea } from '../lib/areas'
+import { ListFilters } from './ListFilters'
+import { allClasses, demandClasses } from '../lib/overhaulClasses'
+import { filterList } from '../lib/listFilter'
 import { SearchField } from './SearchField'
 import { usePageState } from '../lib/usePageState'
 import { calculateSafetyStock, getBearingPurchaseAlerts } from '../lib/safetyStock'
@@ -35,6 +37,7 @@ export function Dashboard() {
   const [alertFilter, setAlertFilter] = usePageState<AlertFilter>('dashboard:alerts', 'all')
   const [search, setSearch] = usePageState('dashboard:search', '')
   const [savedArea, setArea] = usePageState('dashboard:area', allAreas)
+  const [savedClass, setOverhaulClass] = usePageState('dashboard:class', allClasses)
   const areasByBearing = useMemo(() => bearingAreas(data), [data])
   const results = useMemo(() => calculateSafetyStock(data, '95%'), [data])
   const purchaseAlerts = useMemo(() => getBearingPurchaseAlerts(results), [results])
@@ -70,9 +73,8 @@ export function Dashboard() {
     (alertFilter === 'all' || item.alertStatus === alertFilter)
     && item.bearingCode.toLowerCase().includes(search.trim().toLowerCase()),
   )
-  const areaOptions = countAreas(foundAlerts.map(areasOf), sortedAlerts.map(areasOf))
-  const area = areaOptions.some((option) => option.area === savedArea) ? savedArea : allAreas
-  const visibleAlerts = foundAlerts.filter((item) => inArea(areasOf(item), area))
+  const filter = filterList({ all: sortedAlerts, found: foundAlerts, areasOf, classesOf: demandClasses, area: savedArea, overhaulClass: savedClass })
+  const { area, overhaulClass, shown: visibleAlerts } = filter
   const chartItems = sortedAlerts.slice(0, 8).map((item) => ({
     bearingCode: item.bearingCode,
     netStock: item.inventoryPosition,
@@ -149,11 +151,14 @@ export function Dashboard() {
                 onClick={() => setAlertFilter(tab.id)}
               >{tab.label}<b>{tab.count}</b></button>)}
             </div>
-            <div className="panel-filters">{areaOptions.length > 1 && <AreaFilter indonesian value={area} onChange={setArea} options={areaOptions} total={foundAlerts.length} />}
+            <div className="panel-filters"><ListFilters indonesian filter={filter} onArea={setArea} onClass={setOverhaulClass} />
             <SearchField className="stock-search" iconSize={14} value={search} onChange={setSearch} placeholder="Cari kode bearing" /></div>
           </div>
           {area !== allAreas && <div className="search-notice" role="status"><span>{area === noArea ? 'Bearing yang belum terhubung ke motor dengan area.' : <>Bearing yang dipakai motor di <strong>{area}</strong>. Bearing bisa dipakai di area lain juga; angka stok dan kekurangan untuk semua area.</>}</span><button type="button" className="link-button" onClick={() => setArea(allAreas)}>Semua area</button></div>}
-          <div className="table-scroll stock-alert-scroll" key={`${alertFilter}|${area}|${search}`} role="region" aria-label="Daftar peringatan stok" tabIndex={0}>
+          {overhaulClass !== allClasses && <div className="search-notice" role="status"><span>{overhaulClass === 'none'
+            ? 'Tidak ada overhaul terjadwal yang membutuhkan bearing ini; targetnya hanya dari buffer.'
+            : 'Daily dan SDM mengikuti overhaul terjadwal yang membutuhkan bearing, sama seperti di halaman Safety stock.'}</span><button type="button" className="link-button" onClick={() => setOverhaulClass(allClasses)}>Semua Daily/SDM</button></div>}
+          <div className="table-scroll stock-alert-scroll" key={`${alertFilter}|${area}|${overhaulClass}|${search}`} role="region" aria-label="Daftar peringatan stok" tabIndex={0}>
             <table className="data-table stock-alert-table">
               <thead><tr><th>STATUS</th><th>KODE BEARING</th><th>NET STOCK</th><th>STOCK TARGET</th><th>KEKURANGAN / BELI</th><th>CAKUPAN TARGET</th></tr></thead>
               <tbody>

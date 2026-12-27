@@ -2,8 +2,10 @@ import { useMemo } from 'react'
 import { useWorkspace } from '../context/useWorkspace'
 import { bearingMappingDefinition, bearingMasterDefinition } from '../data/sheets'
 import type { DataRow } from '../types'
-import { allAreas, areaName, countAreas, inArea } from '../lib/areas'
-import { AreaFilter } from './AreaFilter'
+import { allAreas, areaFinder } from '../lib/areas'
+import { filterList } from '../lib/listFilter'
+import { allClasses, classFinder } from '../lib/overhaulClasses'
+import { ListFilters } from './ListFilters'
 import { SearchField, SearchNotice } from './SearchField'
 import { usePageState } from '../lib/usePageState'
 import { ModulePage } from './ModulePage'
@@ -17,24 +19,29 @@ export function BearingSpecificationPage() {
   const [view, setView] = usePageState<View>('specification:view', 'equipment')
   const [query, setQuery] = usePageState('specification:search', '')
   const [savedArea, setArea] = usePageState('specification:area', allAreas)
+  const [savedClass, setOverhaulClass] = usePageState('specification:class', allClasses)
   const links = useMemo(() => {
     const equipmentById = new Map((data.Equipment_Master ?? []).map((row) => [value(row, 'Equipment ID'), row]))
     const bearingById = new Map((data.Bearing_Master ?? []).map((row) => [value(row, 'Bearing ID'), row]))
-    return (data.Bearing_Mapping ?? []).map((mapping) => {
-      const equipment = equipmentById.get(value(mapping, 'Equipment ID'))
-      const bearing = bearingById.get(value(mapping, 'Bearing ID'))
-      const area = areaName(equipment?.['Location / Plant Area'])
-      return { mapping, equipment, bearing, areas: area ? [area] : [] }
-    })
-  }, [data.Bearing_Mapping, data.Equipment_Master, data.Bearing_Master])
+    const areasOf = areaFinder(data, 'Bearing_Mapping')
+    const classesOf = classFinder(data, 'Bearing_Mapping')
+    return (data.Bearing_Mapping ?? []).map((mapping) => ({
+      mapping,
+      equipment: equipmentById.get(value(mapping, 'Equipment ID')),
+      bearing: bearingById.get(value(mapping, 'Bearing ID')),
+      areas: areasOf?.(mapping) ?? [],
+      classes: classesOf?.(mapping) ?? [],
+    }))
+  }, [data])
   const found = useMemo(() => links.filter(({ mapping, equipment, bearing }) =>
     [mapping, equipment, bearing].some((row) =>
       row && Object.values(row).some((cell) => String(cell ?? '').toLowerCase().includes(query.trim().toLowerCase())),
     ),
   ), [links, query])
-  const areaOptions = countAreas(found.map((link) => link.areas), links.map((link) => link.areas))
-  const area = areaOptions.some((option) => option.area === savedArea) ? savedArea : allAreas
-  const specifications = found.filter((link) => inArea(link.areas, area))
+  const filter = filterList({
+    all: links, found, areasOf: (link) => link.areas, classesOf: (link) => link.classes, area: savedArea, overhaulClass: savedClass,
+  })
+  const specifications = filter.shown
 
   return (
     <>
@@ -52,9 +59,9 @@ export function BearingSpecificationPage() {
       {view === 'equipment' && <section className="panel table-panel">
         <div className="table-toolbar">
           <div><h2>Equipment bearing specifications</h2><p>{specifications.length} of {(data.Bearing_Mapping ?? []).length} equipment-position links</p></div>
-          <div className="table-tools">{areaOptions.length > 1 && <AreaFilter value={area} onChange={setArea} options={areaOptions} total={found.length} />}<SearchField value={query} onChange={setQuery} placeholder="Search equipment or bearing..." /></div>
+          <div className="table-tools"><ListFilters filter={filter} onArea={setArea} onClass={setOverhaulClass} /><SearchField value={query} onChange={setQuery} placeholder="Search equipment or bearing..." /></div>
         </div>
-        <SearchNotice query={query} found={specifications.length} total={(data.Bearing_Mapping ?? []).length} noun="links" area={area === allAreas ? '' : area} onClear={() => { setQuery(''); setArea(allAreas) }} />
+        <SearchNotice query={query} found={specifications.length} total={(data.Bearing_Mapping ?? []).length} noun="links" area={filter.area} overhaulClass={filter.overhaulClass} onClear={() => { setQuery(''); setArea(allAreas); setOverhaulClass(allClasses) }} />
         <div className="table-scroll"><table className="data-table register-table">
           <thead><tr><th>EQUIPMENT ID</th><th>EQUIPMENT</th><th>TYPE</th><th>POSITION</th><th>BEARING CODE</th><th>BRAND</th><th>BEARING TYPE</th><th>BORE / OD / WIDTH</th><th>CLEARANCE</th><th>IDENTIFICATION</th><th>VERIFICATION</th></tr></thead>
           <tbody>{specifications.map(({ mapping, equipment, bearing }) => <tr key={value(mapping, 'Mapping ID')}>
@@ -70,7 +77,7 @@ export function BearingSpecificationPage() {
             <td>{value(mapping, 'Identification Status') || '—'}</td>
             <td>{value(mapping, 'Verification Status') || '—'}</td>
           </tr>)}
-          {specifications.length === 0 && <tr><td className="empty-table" colSpan={11}>{query || area !== allAreas ? 'No matching specifications found.' : 'No equipment bearing specifications have been added.'}</td></tr>}</tbody>
+          {specifications.length === 0 && <tr><td className="empty-table" colSpan={11}>{links.length ? 'No matching specifications found.' : 'No equipment bearing specifications have been added.'}</td></tr>}</tbody>
         </table></div>
         <div className="table-footer"><span>Each row links an equipment position to a bearing master record.</span><span>Shared bearing codes are stored once in the master catalog.</span></div>
       </section>}

@@ -10,8 +10,10 @@ import { localDateValue } from '../lib/values'
 import { missingForOrder } from '../lib/workOrders'
 import type { DataRow } from '../types'
 import type { OrderRequest } from './ModulePage'
-import { allAreas, areaName, countAreas, inArea } from '../lib/areas'
-import { AreaFilter } from './AreaFilter'
+import { allAreas, areaName } from '../lib/areas'
+import { filterList } from '../lib/listFilter'
+import { allClasses, readClass } from '../lib/overhaulClasses'
+import { ListFilters } from './ListFilters'
 import { SearchField } from './SearchField'
 
 const pageSize = 6
@@ -30,7 +32,8 @@ function placeOf(motor?: DataRow): string {
 export function OverhaulLists() {
   const { data } = useWorkspace()
   const [search, setSearch] = usePageState('dashboard:overhaul-search', '')
-  const [savedArea, setSavedArea] = usePageState('dashboard:overhaul-area', allAreas)
+  const [savedArea, setArea] = usePageState('dashboard:overhaul-area', allAreas)
+  const [savedClass, setOverhaulClass] = usePageState('dashboard:overhaul-class', allClasses)
   const [limit, setLimit] = useState(pageSize)
   const today = localDateValue()
   const now = useMemo(() => todaysOverhauls(data, today), [data, today])
@@ -40,12 +43,14 @@ export function OverhaulLists() {
     [data.Equipment_Master],
   )
   const wanted = search.trim().toLowerCase()
-  const areasOf = ({ equipment: motor }: MotorOverhaul) => [areaName(motor['Location / Plant Area'])].filter(Boolean)
   const matching = upcoming.filter(({ equipment: motor, order, dueYear }) =>
     `${text(motor['Equipment Tag'])} ${placeOf(motor)} ${text(order?.['Work Order ID'])} ${dueYear ?? ''}`.toLowerCase().includes(wanted))
-  const areaOptions = countAreas(matching.map(areasOf), upcoming.map(areasOf))
-  const area = areaOptions.some((option) => option.area === savedArea) ? savedArea : allAreas
-  const found = matching.filter((item) => inArea(areasOf(item), area))
+  const filter = filterList({
+    all: upcoming, found: matching, area: savedArea, overhaulClass: savedClass,
+    areasOf: ({ equipment: motor }) => [areaName(motor['Location / Plant Area'])].filter(Boolean),
+    classesOf: (item) => [readClass(item.overhaulClass)],
+  })
+  const found = filter.shown
 
   function todayRow({ order, date }: TodayOverhaul) {
     const id = text(order['Work Order ID'])
@@ -94,10 +99,10 @@ export function OverhaulLists() {
       <div className="panel-heading stock-panel-heading">
         <div><h2><CalendarClock size={15} /> Overhaul mendatang <b>{found.length}</b></h2><p>Jatuh tempo mulai {firstListedYear}, dihitung dari maintenance history dan cycle setiap motor.</p></div>
       </div>
-      <div className="panel-filters">{areaOptions.length > 0 && <AreaFilter indonesian value={area} onChange={(next) => { setSavedArea(next); setLimit(pageSize) }} options={areaOptions} total={matching.length} />}
+      <div className="panel-filters"><ListFilters indonesian filter={filter} onArea={(next) => { setArea(next); setLimit(pageSize) }} onClass={(next) => { setOverhaulClass(next); setLimit(pageSize) }} />
         <SearchField className="stock-search" iconSize={14} value={search} onChange={setSearch} placeholder="Cari motor atau tahun" /></div>
       {found.length ? <ul>{found.slice(0, limit).map(motorRow)}</ul>
-        : <div className="overhaul-empty"><ClipboardList size={18} /> {wanted || area !== allAreas ? 'Tidak ada motor yang cocok.' : 'Tidak ada overhaul di daftar ini.'}</div>}
+        : <div className="overhaul-empty"><ClipboardList size={18} /> {upcoming.length ? 'Tidak ada motor yang cocok.' : 'Tidak ada overhaul di daftar ini.'}</div>}
       {found.length > limit && <div className="overhaul-more"><button className="link-button" onClick={() => setLimit(limit + 20)}>Tampilkan lebih banyak ({found.length - limit} lagi)</button></div>}
     </section>
   </div>

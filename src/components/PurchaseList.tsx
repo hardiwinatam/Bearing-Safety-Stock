@@ -2,12 +2,14 @@ import { useMemo, useState, type FormEvent } from 'react'
 import { PackageCheck, Printer, ShoppingCart, X } from 'lucide-react'
 import { useWorkspace } from '../context/useWorkspace'
 import { accountName } from '../lib/accounts'
-import { allAreas, countAreas, inArea, noArea } from '../lib/areas'
+import { allAreas, noArea } from '../lib/areas'
+import { filterList } from '../lib/listFilter'
+import { allClasses, className, type OverhaulClass } from '../lib/overhaulClasses'
 import { purchaseLists, receiveOrder, recordOrders, type PurchaseItem } from '../lib/purchasing'
 import { usePageState } from '../lib/usePageState'
 import { localDateValue } from '../lib/values'
 import { readInitials } from '../lib/workOrderId'
-import { AreaFilter } from './AreaFilter'
+import { ListFilters } from './ListFilters'
 import { SearchField, SearchNotice } from './SearchField'
 
 interface Dialog {
@@ -25,18 +27,19 @@ export function PurchaseList() {
   const { data, account, setSheetsRows } = useWorkspace()
   const [query, setQuery] = usePageState('purchase:search', '')
   const [savedArea, setArea] = usePageState('purchase:area', allAreas)
+  const [savedClass, setOverhaulClass] = usePageState('purchase:class', allClasses)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const lists = useMemo(() => purchaseLists(data), [data])
-  const all = [...lists.toBuy, ...lists.onOrder]
   const wanted = query.trim().toLowerCase()
   const matches = (item: PurchaseItem) => item.name.toLowerCase().includes(wanted)
-  const areaOptions = countAreas(lists.toBuy.filter(matches).map((item) => item.areas), all.map((item) => item.areas))
-  const area = areaOptions.some((option) => option.area === savedArea) ? savedArea : allAreas
-  const shown = (item: PurchaseItem) => matches(item) && inArea(item.areas, area)
-  const toBuy = lists.toBuy.filter(shown)
-  const onOrder = lists.onOrder.filter(shown)
+  const filter = filterList({
+    all: [...lists.toBuy, ...lists.onOrder], found: lists.toBuy.filter(matches),
+    areasOf: (item) => item.areas, classesOf: (item) => item.classes, area: savedArea, overhaulClass: savedClass,
+  })
+  const { area, overhaulClass, shown: toBuy } = filter
+  const onOrder = lists.onOrder.filter((item) => matches(item) && filter.shows(item))
   const today = localDateValue()
   const printedBy = accountName(account) || account || readInitials()
 
@@ -80,7 +83,7 @@ export function PurchaseList() {
       <div>
         <div className="eyebrow">WAREHOUSE <span className="eyebrow-line" /></div><h1>Purchase list</h1>
         <p>Bearings to buy to reach the stock target, and orders that still have to arrive.</p>
-        <p className="print-only">MCCI Electrical Section · {new Date(`${today}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}{printedBy && ` · Printed by ${printedBy}`}{area !== allAreas && ` · ${area === noArea ? 'No area' : `Used in ${area}`}`}{wanted && ` · Search: ${query.trim()}`}</p>
+        <p className="print-only">MCCI Electrical Section · {new Date(`${today}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}{printedBy && ` · Printed by ${printedBy}`}{area !== allAreas && ` · ${area === noArea ? 'No area' : `Used in ${area}`}`}{overhaulClass !== allClasses && ` · ${className(overhaulClass as OverhaulClass)}`}{wanted && ` · Search: ${query.trim()}`}</p>
       </div>
       <div className="heading-actions"><button className="button button-primary" disabled={!toBuy.length} onClick={() => window.print()}><Printer size={16} /> Print purchase list</button></div>
     </div>
@@ -90,12 +93,12 @@ export function PurchaseList() {
       <div className="table-toolbar">
         <div><h2>To buy</h2><p>{toBuy.length} bearings · {sum(toBuy, 'toBuy')} units</p></div>
         <div className="table-tools">
-          {areaOptions.length > 0 && <AreaFilter value={area} onChange={setArea} options={areaOptions} total={lists.toBuy.filter(matches).length} />}
+          <ListFilters filter={filter} onArea={setArea} onClass={setOverhaulClass} />
           <SearchField value={query} onChange={setQuery} placeholder="Search bearings..." />
           <button className="button button-muted button-small" disabled={!toBuy.length} onClick={orderAll}><ShoppingCart size={14} /> Mark all as ordered</button>
         </div>
       </div>
-      <SearchNotice query={query} area={area === allAreas ? '' : area} areaOfUse found={toBuy.length} total={lists.toBuy.length} noun="bearings to buy" onClear={() => { setQuery(''); setArea(allAreas) }} />
+      <SearchNotice query={query} area={area} overhaulClass={overhaulClass} forBearings found={toBuy.length} total={lists.toBuy.length} noun="bearings to buy" onClear={() => { setQuery(''); setArea(allAreas); setOverhaulClass(allClasses) }} />
       <div className="table-scroll"><table className="data-table purchase-table">
         <thead><tr><th>No.</th><th>Bearing</th><th>Buy</th><th>In stock</th><th>On order</th><th>Stock target</th><th>Used in</th><th className="print-only">Remarks</th><th className="row-actions">ACTIONS</th></tr></thead>
         <tbody>{toBuy.map((item, index) => <tr key={item.bearingId}>
