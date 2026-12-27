@@ -115,7 +115,7 @@ export function SafetyStockPanel() {
       ].some((value) => String(value ?? '').toLowerCase().includes(normalizedSearch)))
     const matchesStock = stockFilter === 'all'
       || (stockFilter === 'purchase' && (item.netProcurement ?? 0) > 0)
-      || (stockFilter === 'stockout' && item.inventoryPosition <= 0)
+      || (stockFilter === 'stockout' && item.inventoryKnown && item.inventoryPosition <= 0)
       || (stockFilter === 'healthy' && item.netProcurement === 0)
       || (stockFilter === 'review' && item.netProcurement === null)
     const matchesArea = areaFilter === 'all'
@@ -130,6 +130,8 @@ export function SafetyStockPanel() {
   const shutdownDemand = filteredCalculations.reduce((sum, item) => sum + item.scheduledShutdownDemand, 0)
   const conditionalShutdownDemand = filteredCalculations.reduce((sum, item) => sum + item.conditionalShutdownDemand, 0)
   const unclassifiedDemand = filteredCalculations.reduce((sum, item) => sum + item.unclassifiedScheduledDemand, 0)
+  const overdueDemand = filteredCalculations.reduce((sum, item) => sum + item.overdueDemand, 0)
+  const overdueReviewDemand = filteredCalculations.reduce((sum, item) => sum + item.overdueReviewDemand, 0)
   const procurementGaps = filteredCalculations.filter((item) => (item.netProcurement ?? 0) > 0).length
   const historyYears = Math.max(0, ...filteredCalculations.map((item) => item.historyYearsTracked))
   const attentionNotes = filteredCalculations.filter((item) =>
@@ -155,10 +157,12 @@ export function SafetyStockPanel() {
         <div><span>SDM demand with shutdown planned</span><strong>{shutdownDemand}</strong></div>
         <div><span>SDM waiting for shutdown schedule</span><strong className={conditionalShutdownDemand ? 'safety-warning' : ''}>{conditionalShutdownDemand}</strong></div>
         <div><span>Due demand needing grade review</span><strong className={unclassifiedDemand ? 'safety-warning' : ''}>{unclassifiedDemand}</strong></div>
+        <div><span>Overdue demand (in target)</span><strong className={overdueDemand ? 'safety-warning' : ''}>{overdueDemand}</strong></div>
+        <div><span>Old overhauls to check (not in target)</span><strong className={overdueReviewDemand ? 'safety-warning' : ''}>{overdueReviewDemand}</strong></div>
         <div><span>Stock codes below target</span><strong className={procurementGaps ? 'safety-warning' : ''}>{procurementGaps}</strong></div>
         <div><span>Tracker years available</span><strong>{historyYears}</strong></div>
       </div>
-      <div className="safety-formula"><Calculator size={16} /><span><strong>Model buffer:</strong> ceil(Z × sample standard deviation of annual overhaul demand across tracked years). <strong>Recommended buffer:</strong> the higher of the model and Bearing Stock safety stock. <strong>Stock target:</strong> buffer + mapped Daily and shutdown-confirmed overhaul demand in the planning window. Exact dates use a rolling 12-month window; year-only schedules use their current/next calendar year without an assumed date. SDM without a planned shutdown stays conditional. Supplier lead time is not in the source workbook, so the annual buffer is not represented as a lead-time reorder point.</span></div>
+      <div className="safety-formula"><Calculator size={16} /><span><strong>Model buffer:</strong> ceil(Z × sample standard deviation of annual overhaul demand across tracked years). <strong>Recommended buffer:</strong> the higher of the model and Bearing Stock safety stock. <strong>Stock target:</strong> buffer + mapped Daily and shutdown-confirmed overhaul demand in the planning window. Overdue overhauls stay in the target until they are completed or cancelled; those planned before last year are listed separately for checking. Exact dates use a rolling 12-month window; year-only schedules use their current/next calendar year without an assumed date. SDM without a planned shutdown stays conditional. Supplier lead time is not in the source workbook, so the annual buffer is not represented as a lead-time reorder point.</span></div>
       <div className="safety-filter-bar">
         <label className="safety-search"><Search size={14} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Kode bearing, tag motor, nama, atau ID" aria-label="Cari kode bearing atau motor" /></label>
         <label><span>Kondisi stok</span><select value={stockFilter} onChange={(event) => setStockFilter(event.target.value)}>
@@ -193,9 +197,9 @@ export function SafetyStockPanel() {
         ><RotateCcw size={13} /> Reset</button>
       </div>
       <div className="table-scroll"><table className="data-table safety-table"><thead><tr>
-        <th>BEARING CODE</th><th>NET STOCK POSITION</th><th>OVERHAUL HISTORY</th><th>AVG / YEAR</th>
+        <th>BEARING CODE</th><th>TO PROCURE</th><th>NET STOCK POSITION</th><th>OVERHAUL HISTORY</th><th>AVG / YEAR</th>
         <th>DAILY DUE</th><th>SDM CONFIRMED</th><th>SDM CONDITIONAL</th><th>CLASS REVIEW</th><th>SOURCE BUFFER</th>
-        <th>MODEL BUFFER</th><th>RECOMMENDED BUFFER</th><th>STOCK TARGET</th><th>TO PROCURE</th>
+        <th>MODEL BUFFER</th><th>RECOMMENDED BUFFER</th><th>STOCK TARGET</th>
       </tr></thead><tbody>
         {filteredCalculations.map((item) => {
           const equipmentUses = equipmentUsesByBearing.get(item.bearingId) ?? []
@@ -217,7 +221,8 @@ export function SafetyStockPanel() {
                   <span><strong>{item.bearingCode || '—'}</strong><small>{equipmentUses.length} motor pengguna</small></span>
                 </button>
               </td>
-              <td>{item.inventoryPosition}</td>
+              <td><strong>{item.netProcurement === null ? 'Review data' : item.netProcurement}</strong></td>
+              <td>{item.inventoryKnown ? item.inventoryPosition : 'Unknown'}</td>
               <td>{item.historyEvents} events · {item.historyYearsTracked} years <span className="cell-muted">{item.method}</span></td>
               <td>{item.averageAnnualDemand?.toFixed(2) ?? '—'}</td>
               <td>{item.scheduledDailyDemand}</td>
@@ -228,7 +233,6 @@ export function SafetyStockPanel() {
               <td>{quantity(item.safetyStock)}</td>
               <td>{quantity(item.recommendedSafetyStock)}</td>
               <td>{quantity(item.stockingTarget)}</td>
-              <td>{item.netProcurement === null ? 'Review data' : item.netProcurement}</td>
             </tr>
             {isExpanded && <tr className="bearing-detail-row">
               <td colSpan={13}>

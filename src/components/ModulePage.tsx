@@ -2,8 +2,10 @@ import { useMemo, useState, type FormEvent } from 'react'
 import { ArrowDownToLine, ArrowLeftRight, Check, Download, FileSpreadsheet, Plus, Search, Trash2, X } from 'lucide-react'
 import { useWorkspace } from '../context/useWorkspace'
 import { columnsBySheet, idColumnBySheet } from '../data/sheets'
-import { isInductionMotor } from '../lib/equipment'
-import { validateRows } from '../lib/validation'
+import { isInductionMotor, overhaulClassFromMotorGrade } from '../lib/equipment'
+import { findScheduleForOrder } from '../lib/safetyStock'
+import { validateRows, validateWorkOrderRename } from '../lib/validation'
+import { localDateValue, sameRow } from '../lib/values'
 import { reconcileStockTransaction } from '../lib/inventory'
 import { availableCompatibleSpareMotors, completeWorkOrder, getWorkOrderBearingDemand } from '../lib/workOrders'
 import { SafetyStockPanel } from './SafetyStockPanel'
@@ -32,22 +34,17 @@ function display(value: DataRow[string]): string {
   return String(value)
 }
 
-function localDateValue(): string {
-  const date = new Date()
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-}
-
 function defaultMaintenanceCategory(equipment: DataRow | undefined): string {
-  const grade = String(equipment?.['Motor Grade'] ?? '').trim().toUpperCase().replace(/^\d+/, '')
-  if (grade === 'A') return 'Shutdown Maintenance (SDM)'
-  if (['B', 'C', 'D'].includes(grade)) return 'Daily Planned Maintenance'
+  const overhaulClass = overhaulClassFromMotorGrade(equipment?.['Motor Grade'])
+  if (overhaulClass === 'SDM') return 'Shutdown Maintenance (SDM)'
+  if (overhaulClass === 'Daily') return 'Daily Planned Maintenance'
   return ''
 }
 
 function maintenanceCategoryOptions(equipment: DataRow | undefined): string[] {
-  const grade = String(equipment?.['Motor Grade'] ?? '').trim().toUpperCase().replace(/^\d+/, '')
-  if (grade === 'A') return ['Shutdown Maintenance (SDM)']
-  if (['B', 'C', 'D'].includes(grade)) return ['Daily Planned Maintenance', 'Daily Unplanned Maintenance']
+  const overhaulClass = overhaulClassFromMotorGrade(equipment?.['Motor Grade'])
+  if (overhaulClass === 'SDM') return ['Shutdown Maintenance (SDM)']
+  if (overhaulClass === 'Daily') return ['Daily Planned Maintenance', 'Daily Unplanned Maintenance']
   return ['Shutdown Maintenance (SDM)', 'Daily Planned Maintenance', 'Daily Unplanned Maintenance']
 }
 
@@ -74,17 +71,33 @@ function optionsFor(column: string): string[] | null {
     'Maintenance Status': ['Planned', 'In Progress', 'Completed', 'Cancelled'],
     'Schedule Status': ['Planned', 'In Progress', 'Completed', 'Cancelled'],
     Criticality: ['A', 'B', 'C'],
-    'Operating Status': ['In Service', 'Standby', 'Out of Service'],
+    'Operating Status': ['In Service', 'Standby', 'Out of Service', 'Demolished'],
     'Operational Suitability': ['Pending assessment', 'Suitable', 'Not suitable'],
   }
   if (column.endsWith('Compatible')) return ['Pending', 'Yes', 'No']
   return options[column] ?? null
 }
 
-function makeRecord(columns: string[], idColumn: string, index: number): DataRow {
-  const dateColumns = ['Date', 'Last Updated', 'Last Inspection', 'Next Overhaul Date', 'Last Overhaul Date']
+const idPrefixes: Record<string, string> = {
+  Equipment_Master: 'EQ', Bearing_Master: 'BRG', Bearing_Mapping: 'MAP', Identification_Log: 'ID', Inventory: 'INV',
+  Stock_Transactions: 'TXN', Maintenance_History: 'HIS', Overhaul_Schedule: 'OVH', Work_Orders: 'WO',
+  Spare_Motor: 'SPM', Spare_Compatibility: 'CMP', Safety_Stock_Analysis: 'SSA',
+}
+
+/** Date plus random letters, so two technicians adding records at the same time do not get the same ID. */
+function newRecordId(sheetName: string, existing: Set<string>): string {
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  for (;;) {
+    const suffix = Array.from(crypto.getRandomValues(new Uint8Array(4)), (value) => letters[value % letters.length]).join('')
+    const id = `${idPrefixes[sheetName] ?? 'NEW'}-${localDateValue().slice(2).replaceAll('-', '')}-${suffix}`
+    if (!existing.has(id)) return id
+  }
+}
+
+function makeRecord(columns: string[], idColumn: string, id: string): DataRow {
+  const todayColumns = ['Transaction Date', 'Last Updated']
   return Object.fromEntries(columns.map((column) => {
-    if (column === idColumn) return [column, `NEW-${String(index).padStart(3, '0')}`]
+    if (column === idColumn) return [column, id]
     if (column === 'Item Type') return [column, 'Bearing']
     if (column === 'Verification Status' || column === 'Approval Status') return [column, 'Pending']
     if (column === 'Identification Status') return [column, 'Unidentified']
@@ -92,13 +105,13 @@ function makeRecord(columns: string[], idColumn: string, index: number): DataRow
     if (column === 'Maintenance Status' || column === 'Schedule Status') return [column, 'Planned']
     if (column === 'Quantity per Position' || column === 'Required Quantity' || column === 'Quantity') return [column, 1]
     if (column === 'Quantity On Hand' || column === 'Quantity Reserved' || column === 'Quantity On Order') return [column, 0]
-    if (dateColumns.some((item) => column.includes(item))) return [column, new Date().toISOString().slice(0, 10)]
+    if (todayColumns.includes(column)) return [column, localDateValue()]
     return [column, '']
   }))
 }
 
 export function ModulePage({ definition, reports = false, embedded = false }: ModulePageProps) {
-  const { data, setSheetRows, setSheetsRows, markExported, dirty } = useWorkspace()
+  const { data, setSheetRows, setSheetsRows, markExported, dirty, persistenceError } = useWorkspace()
   const [query, setQuery] = useState('')
   const [editing, setEditing] = useState<DataRow | null>(null)
   const [form, setForm] = useState<DataRow>({})
@@ -140,7 +153,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
   )
   const formColumns = sheetName === 'Work_Orders' && !editing
     ? columns.filter((column) => ['Work Order ID', 'Equipment ID', 'Maintenance Category', 'Maintenance Type', 'Planned Date', 'Remarks'].includes(column))
-    : columns
+    : columns.filter((column) => column !== 'Received From Order')
   const createWorkOrderPreview = sheetName === 'Work_Orders' && !editing && form['Equipment ID']
     ? getWorkOrderBearingDemand(data, { ...form, 'Maintenance Type': 'Overhaul' })
     : null
@@ -170,6 +183,12 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
         String(form[column] ?? ''),
       ].filter(Boolean))]
     }
+    if (column === 'Schedule ID' && sheetName === 'Work_Orders') {
+      return ['', ...(data.Overhaul_Schedule ?? [])
+        .filter((item) => String(item['Equipment ID'] ?? '') === String(form['Equipment ID'] ?? ''))
+        .map((item) => String(item['Schedule ID'] ?? ''))
+        .filter(Boolean)]
+    }
     if (column === 'Equipment ID' && sheetName !== 'Equipment_Master') {
       return (data.Equipment_Master ?? [])
         .filter((item) => sheetName !== 'Work_Orders' || editing || isInductionMotor(item['Equipment Type']))
@@ -192,7 +211,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
 
   function openCreate() {
     setEditing(null)
-    const newForm = makeRecord(columns, idColumn, rows.length + 1)
+    const newForm = makeRecord(columns, idColumn, newRecordId(sheetName, new Set(rows.map((row) => String(row[idColumn] ?? '')))))
     if (sheetName === 'Work_Orders') {
       newForm['Maintenance Type'] = 'Overhaul'
       newForm['Maintenance Status'] = 'Planned'
@@ -220,13 +239,32 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const nextRows = editing
-      ? rows.map((row) => row[idColumn] === editing[idColumn] ? form : row)
-      : [...rows, form]
+    if (editing && !rows.includes(editing)) {
+      const current = rows.find((row) => row[idColumn] === editing[idColumn])
+      if (!sameRow(current, editing)) {
+        setError('Someone else changed this record while you were editing it. Close this form and open the record again to see the latest values.')
+        return
+      }
+    }
+    let record = form
+    if (sheetName === 'Work_Orders' && !editing) {
+      const schedule = findScheduleForOrder(form, data.Overhaul_Schedule ?? [])
+      if (schedule) record = { ...form, 'Schedule ID': schedule['Schedule ID'] }
+    }
+    let nextRows = editing
+      ? rows.map((row) => row[idColumn] === editing[idColumn] ? record : row)
+      : [...rows, record]
     const issue = validateRows(sheetName, nextRows, { ...data, [sheetName]: nextRows })
     if (issue) {
       setError(issue)
       return
+    }
+    if (sheetName === 'Work_Orders' && editing) {
+      const renameIssue = validateWorkOrderRename(String(editing[idColumn] ?? '').trim(), String(form[idColumn] ?? '').trim(), data)
+      if (renameIssue) {
+        setError(renameIssue)
+        return
+      }
     }
     if (sheetName === 'Work_Orders' && !String(form['Maintenance Category'] ?? '').trim()) {
       setError('Select the maintenance category before saving the work order.')
@@ -242,10 +280,21 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
         setError(reconciliation.error)
         return
       }
+      const stored = reconciliation.transaction ?? form
+      nextRows = nextRows.map((row) => row === record ? stored : row)
       setSheetsRows({
         Inventory: reconciliation.inventory,
         Spare_Motor: reconciliation.spareMotors,
         Stock_Transactions: nextRows,
+      })
+    } else if (sheetName === 'Equipment_Master' && editing && form['Motor Grade'] !== editing['Motor Grade']) {
+      const overhaulClass = overhaulClassFromMotorGrade(form['Motor Grade']) || 'Grade review'
+      setSheetsRows({
+        Equipment_Master: nextRows,
+        Overhaul_Schedule: (data.Overhaul_Schedule ?? []).map((schedule) =>
+          String(schedule['Equipment ID'] ?? '') === String(form['Equipment ID'] ?? '')
+            ? { ...schedule, 'Overhaul Class': overhaulClass }
+            : schedule),
       })
     } else {
       setSheetRows(sheetName, nextRows)
@@ -264,7 +313,8 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
       Work_Orders: [['Maintenance_History', 'Work Order ID'], ['Stock_Transactions', 'Work Order ID']],
       Spare_Motor: [['Stock_Transactions', 'Spare Motor ID'], ['Spare_Compatibility', 'Spare Motor ID']],
     }
-    const dependent = (relatedSheets[sheetName] ?? []).find(([sheet, field]) => (data[sheet] ?? []).some((item) => String(item[field] ?? '') === id))
+    const dependent = (relatedSheets[sheetName] ?? []).find(([sheet, field]) => (data[sheet] ?? []).some((item) =>
+      String(item[field] ?? '') === String(row[field] ?? id)))
     if (dependent) {
       setError(`Cannot delete ${id}: it is referenced in ${dependent[0].replaceAll('_', ' ')}.`)
       return
@@ -340,9 +390,8 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
   }
 
   function exportXlsx() {
-    void import('../lib/workbook').then(({ downloadWorkbook }) => {
-      downloadWorkbook({ [sheetName]: rows }, `${sheetName}.xlsx`)
-      markExported()
+    void import('../lib/workbook').then(({ downloadSheet }) => {
+      downloadSheet(sheetName as keyof typeof columnsBySheet, rows)
       setSuccess('Excel report downloaded.')
     }).catch((error: unknown) => setError(error instanceof Error ? error.message : 'Unable to export this sheet.'))
   }
@@ -367,7 +416,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
         </div>
       </div>}
       {error && <div className="inline-message inline-error" role="alert">{error}<button onClick={() => setError('')} aria-label="Dismiss"><X size={14} /></button></div>}
-      {success && <div className="inline-message inline-success" role="status">{success}<button onClick={() => setSuccess('')} aria-label="Dismiss"><X size={14} /></button></div>}
+      {success && !persistenceError && <div className="inline-message inline-success" role="status">{success}<button onClick={() => setSuccess('')} aria-label="Dismiss"><X size={14} /></button></div>}
       {sheetName === 'Safety_Stock_Analysis' && <SafetyStockPanel />}
       {sheetName === 'Spare_Motor' && <section className="panel spare-recommendations">
         <div className="panel-heading"><div><h2>Approved compatible spare recommendations</h2><p>Only available motors with approved electrical, mechanical, and operational compatibility are listed.</p></div>
@@ -394,7 +443,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
       </section>}
       {(sheetName !== 'Safety_Stock_Analysis' || showSourceRegister) && <section className="panel table-panel">
         <div className="table-toolbar">
-          <div><h2>{reports ? 'Equipment report preview' : `${definition.label} register`}</h2><p>{visibleRows.length} of {rows.length} records {dirty && <span className="dirty-inline">· Unsaved changes</span>}</p></div>
+          <div><h2>{reports ? 'Equipment report preview' : `${definition.label} register`}</h2><p>{visibleRows.length} of {rows.length} records {dirty && <span className="dirty-inline">· Not exported yet</span>}</p></div>
           <div className="table-tools"><label className="search-field"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search records..." /></label>{(embedded || sheetName === 'Safety_Stock_Analysis') && !reports && <button className="button button-primary button-small" onClick={openCreate}><Plus size={15} /> Add record</button>}{!reports && <button className="button button-muted button-small" onClick={exportCsv}><ArrowDownToLine size={15} /> CSV</button>}{!reports && <button className="button button-muted button-small" onClick={exportXlsx}><FileSpreadsheet size={15} /> Excel</button>}</div>
         </div>
         <div className="table-scroll"><table className="data-table register-table"><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}{!reports && <th className="actions-heading">ACTIONS</th>}</tr></thead>
@@ -406,9 +455,9 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
           })}{!reports && <td className="row-actions">{sheetName === 'Work_Orders' && String(row['Maintenance Type'] ?? '').toLowerCase().includes('overhaul') && !['completed', 'cancelled'].includes(String(row['Maintenance Status'] ?? '').toLowerCase()) && <button className="complete-action" onClick={() => openCompleteWorkOrder(row)}><Check size={12} /> Complete & issue</button>}<button onClick={() => openEdit(row)}>Edit</button><button className="delete-action" onClick={() => remove(row)} aria-label={`Delete ${String(row[idColumn] ?? 'record')}`} title="Delete"><Trash2 size={14} /></button></td>}</tr>)}
           {visibleRows.length === 0 && <tr><td className="empty-table" colSpan={columns.length + (reports ? 0 : 1)}>{query ? 'No matching records found.' : 'No records yet. Add a record or import your workbook.'}</td></tr>}</tbody>
         </table></div>
-        <div className="table-footer"><span>Showing <strong>{visibleRows.length}</strong> records</span><span>Data is processed locally in your browser</span></div>
+        <div className="table-footer"><span>Showing <strong>{visibleRows.length}</strong> records</span><span>Changes are saved on this device</span></div>
       </section>}
-      {!reports && <div className="module-rule"><ArrowLeftRight size={16} /><span>{sheetName === 'Work_Orders' ? 'Create an overhaul order with its motor and planned date. When finished, choose Complete & issue to create linked history and bearing/spare-motor stock transactions in one save. Mapped bearing stock is required; any spare motor issued must be approved as compatible.' : sheetName === 'Overhaul_Schedule' ? 'Daily overhauls follow their year/date schedule. SDM demand stays conditional until a plant shutdown is planned; enter a year (YYYY) or exact date in Planned Shutdown.' : sheetName === 'Bearing_Mapping' ? 'Identified bearing links contribute to forecasts even while verification is pending; verify them before procurement.' : sheetName === 'Stock_Transactions' ? 'Transactions can move Bearing or Spare Motor stock in/out. Stock availability is checked before saving; signed adjustments require an Authorized By entry.' : sheetName === 'Spare_Compatibility' ? 'Spare recommendations require an approved compatibility assessment across electrical and mechanical factors.' : 'Changes remain in this browser session until you export and manually upload the updated workbook to OneDrive.'}</span></div>}
+      {!reports && <div className="module-rule"><ArrowLeftRight size={16} /><span>{sheetName === 'Work_Orders' ? 'Create an overhaul order with its motor and planned date. When finished, choose Complete & issue to create linked history and bearing/spare-motor stock transactions in one save. Mapped bearing stock is required; any spare motor issued must be approved as compatible.' : sheetName === 'Overhaul_Schedule' ? 'Daily overhauls follow their year/date schedule. SDM demand stays conditional until a plant shutdown is planned; enter a year (YYYY) or exact date in Planned Shutdown.' : sheetName === 'Bearing_Mapping' ? 'Identified bearing links contribute to forecasts even while verification is pending; verify them before procurement.' : sheetName === 'Stock_Transactions' ? 'Transactions can move Bearing or Spare Motor stock in/out. Stock In is taken off the open order quantity first; use a Stock Adjustment for returned stock. Stock availability is checked before saving; signed adjustments require an Authorized By entry.' : sheetName === 'Spare_Compatibility' ? 'Spare recommendations require an approved compatibility assessment across electrical and mechanical factors.' : 'Changes stay on this device until you export the workbook.'}</span></div>}
       {editing !== null || (form && Object.keys(form).length > 0) ? (Object.keys(form).length > 0 && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setForm({}); setEditing(null) } }}>
         <form className="record-modal" onSubmit={save}>
           <div className="modal-header"><div><span className="eyebrow">{editing ? 'UPDATE RECORD' : sheetName === 'Work_Orders' ? 'NEW WORK ORDER' : 'NEW ENTRY'}</span><h2>{editing ? `Edit ${definition.label.toLowerCase()}` : sheetName === 'Work_Orders' ? 'Create overhaul work order' : `Add ${definition.label.toLowerCase()}`}</h2></div><button type="button" className="icon-button light" onClick={() => { setForm({}); setEditing(null) }} aria-label="Close"><X size={18} /></button></div>

@@ -1,13 +1,33 @@
 # MCCI Electrical Bearing Management System
 
-A static, browser-based workspace for the Electrical Section to manage equipment, bearing identification, inventory, maintenance planning, and spare motor records using an Excel workbook. There is no login, backend, or automatic OneDrive connection. Workbook files are read and written in the browser; technicians manually upload the exported workbook to OneDrive.
+A browser-based workspace for the Electrical Section to manage equipment, bearing identification, inventory, maintenance planning, and spare motor records. The company data is published with the site in one encrypted file. Each device asks for the team password once and then shows the data.
 
-No company workbook or operational data is included. The application opens with empty registers; import the approved company workbook to see real records. Do not commit operational data to this repository. Excel workbooks are excluded by `.gitignore`.
+Never commit company workbooks, decrypted data or the password. Excel workbooks are excluded by `.gitignore`.
 
 ## Requirements
 
 - Node.js 20.19+ or 22.12+
 - npm
+
+## Built-in data
+
+`public/built-in-data.json` holds the data, compressed and encrypted with AES-256-GCM. The key comes from the team password through PBKDF2-SHA-256 with 600,000 rounds. Only the publish time can be read without the password. The file is public, so anyone can try passwords against it: use a long random password.
+
+To publish new data:
+
+```bash
+npm run data -- "stock.xlsm" "motor database.xlsx" "LONG TERM PM MOTOR OVERHAUL.xlsx"
+npm run data -- "MCCI_Bearing_Database.xlsx"   # or one workbook exported from the app
+```
+
+The command asks for the team password (or reads `MCCI_DATA_PASSWORD`), then rewrites the file. Commit it and deploy. Add `--new-password` to change the password; every device then asks for the new one.
+
+On each device:
+
+- The opened data and the key are kept in the browser's local storage. **Lock this device** removes both.
+- A device without changes of its own takes newly published data by itself. A device with its own changes keeps them and offers a button to load the newer data.
+- Edits stay on the device where they were made. To give them to everyone, export the workbook, run `npm run data` with it, and deploy.
+- Changing the password does not remove data that a device has already opened.
 
 ## Local development
 
@@ -16,7 +36,7 @@ npm install
 npm run dev
 ```
 
-The application opens directly to the dashboard and saves its workspace in this browser's local storage. Each technician's browser profile and device have separate data; use **Export Excel** and **Import Excel** to transfer a workbook between them.
+The application opens with the built-in data after the team password is entered. Without `public/built-in-data.json` it opens with empty registers.
 
 ## Excel workflow
 
@@ -28,9 +48,15 @@ The application opens directly to the dashboard and saves its workspace in this 
 
 The importer preserves required and additional worksheets, their row data, and additional columns when exporting. It does not preserve Excel formatting, formulas, macros, or workbook-level features; keep a copy of the source workbook and validate exports before operational use. The blank template contains column headings only. Actual equipment, bearing mappings, stock levels, supplier details, and maintenance history must come from approved company records; do not infer or fabricate them.
 
-The three MCCI source workbooks can also be selected together with **Import Excel**. The app reads them locally in the browser. `ALL MOTOR rev EDMS sept 2020` is the sole source for the equipment register; technical motor details and Motor Grade are stored directly on each equipment record, duplicate tags are consolidated, and overhaul-only tags are not added as equipment. Its unique-tag count is a register total, not a confirmed active-motor count, because the source has no consistent active/in-service flag. Equipment types remain distinct: induction motors, Cyclo gearboxes, and Biere combinations are not collapsed into one motor category. `Overhaul Motor (rev.final)` supplies the overhaul tracker; tag punctuation differences are reconciled only when the normalized tag has one unambiguous motor match, and other unmatched tags remain unlinked. The grade rule assigns A (including 1A/2A) to SDM and B/C/D (including numbered variants) to Daily; unsupported, mixed, or missing grades stay marked `Grade review` and do not produce committed demand. This explicitly treats numbered variants as the base letter grade. The tracker's original `Daily/SDM` label is retained in `Source Overhaul Class` for audit, and disagreements are reported as import warnings. `Maintenance Strategy`, `Last Execute`, `Next Execute`, and yearly SDM/Daily tracker columns are preserved. A `v`-style yearly marker becomes one year-only overhaul history event; repeated markers such as `vv` are counted once because the source does not define them as multiple events. `Last Execute` is retained as a fallback history record but is not treated as a covered tracker year for statistical demand. `Laporan Stok` supplies bearing inventory, stock-code count, on-hand unit total, and source safety-stock values. `MOTOR SPARE 2021.rev1` supplies spare motors. Bearing-code matches that are missing or ambiguous remain marked for review; labels such as “No at name plate” are tracked as unidentified instead of being added as bearing codes. Unrecognized spare-motor availability values are kept as source labels rather than interpreted. Year-only schedule/history values stay year-only; no exact dates, bearing replacement quantities, supplier lead times, or reorder thresholds are invented. The imported workspace persists only in the browser's local storage until exported.
+The three MCCI source workbooks can also be selected together with **Import Excel**. The app reads them locally in the browser. `ALL MOTOR rev EDMS sept 2020` is the sole source for the equipment register; technical motor details and Motor Grade are stored directly on each equipment record, duplicate tags are consolidated, and overhaul-only tags are not added as equipment. Its unique-tag count is a register total, not a confirmed active-motor count, because the source has no consistent active/in-service flag. Equipment types remain distinct: induction motors, Cyclo gearboxes, and Biere combinations are not collapsed into one motor category. `Overhaul Motor (rev.final)` supplies the overhaul tracker; tag punctuation differences are reconciled only when the normalized tag has one unambiguous motor match, and other unmatched tags remain unlinked. The grade rule assigns A (including 1A/2A) to SDM and B/C/D (including numbered variants) to Daily; unsupported, mixed, or missing grades stay marked `Grade review` and do not produce committed demand. This explicitly treats numbered variants as the base letter grade. The tracker's original `Daily/SDM` label is retained in `Source Overhaul Class` for audit, and disagreements are reported as import warnings. `Maintenance Strategy`, `Last Execute`, `Next Execute`, and yearly SDM/Daily tracker columns are preserved. The columns headed by a year alone (2005, 2006, …) record finished overhauls with an `O` (sometimes `V`); each mark becomes one year-only overhaul history event. The current year is kept as history but is not compared with full years. The `SDM 2024`/`Daily 2024`-style columns are the plan for that year and are read only when the year columns are missing. Motors marked as demolished get a cancelled schedule, so they create no demand. `Last Execute` is retained as a fallback history record but is not treated as a covered tracker year for statistical demand. `Laporan Stok` supplies bearing inventory, stock-code count, on-hand unit total, and source safety-stock values. `MOTOR SPARE 2021.rev1` supplies spare motors. Bearing-code matches that are missing or ambiguous remain marked for review; labels such as “No at name plate” are tracked as unidentified instead of being added as bearing codes. Unrecognized spare-motor availability values are kept as source labels rather than interpreted. Year-only schedule/history values stay year-only; no exact dates, bearing replacement quantities, supplier lead times, or reorder thresholds are invented. The imported workspace persists only in the browser's local storage until exported.
 
 ## Business rules
+
+- An overhaul whose planned date has passed stays in the stocking target until it is completed or cancelled, or the tracker shows a later overhaul. Overhauls planned before last year are listed for checking and are not in the target.
+- A work order adds demand only if it is an overhaul inside the 12-month window. SDM work orders wait for a planned shutdown, like SDM schedules. A work order and its schedule count once, and so do bearings reserved for that work order.
+- Stock In is taken off the open order quantity first. Use a Stock Adjustment for returned stock.
+- A blank on-hand quantity is unknown, not zero, and shows "Review data".
+- A motor bearing is linked to a stock item only when the code is the same. A joined suffix (22222E and 22222EK) or a different clearance (C3) is left for review.
 
 - DE/NDE and Load Side/Fan Side are distinct position labels. Load Side and Fan Side are preserved exactly from source data and are not converted to DE/NDE.
 - Overhaul bearing demand is generated only for equipment whose type is Induction Motor. A mapping linked to a real stock code is included even while verification is pending, and is flagged for review; unidentified OBS labels and rejected mappings are excluded. Cyclo and Biere are not treated as induction motors.

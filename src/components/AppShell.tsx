@@ -2,8 +2,8 @@ import { useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
   Activity, AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpFromLine, Bell, Boxes, Cable, CalendarClock,
-  ChartNoAxesCombined, ChevronDown, CircleDot, ClipboardList, FileSpreadsheet,
-  Factory, GitBranch, History, LayoutDashboard, Menu, ScanSearch, Settings,
+  ChartNoAxesCombined, CircleDot, ClipboardList, FileSpreadsheet,
+  Factory, GitBranch, History, LayoutDashboard, LockKeyhole, Menu, ScanSearch, Settings,
   ShieldCheck, X,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -27,8 +27,15 @@ const iconMap: Record<string, LucideIcon> = {
   'chart-no-axes-combined': ChartNoAxesCombined,
 }
 
+function publishedOn(version: string): string {
+  return new Date(version).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
 export function AppShell() {
-  const { data, dirty, sourceName, persistenceError, replaceWorkbook, markExported } = useWorkspace()
+  const {
+    data, dirty, sourceName, persistenceError, replaceWorkbook, markExported,
+    builtInVersion, newerVersion, loadNewest, lock, edited,
+  } = useWorkspace()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [notice, setNotice] = useState('')
   const [noticeError, setNoticeError] = useState(false)
@@ -51,7 +58,7 @@ export function AppShell() {
     const files = Array.from(fileList ?? [])
     if (!files.length) return
     const fileNames = files.map((file) => file.name).join(', ')
-    if (sourceName !== 'No company workbook loaded' && !window.confirm(`Replace the current workspace with ${files.length === 1 ? `“${fileNames}”` : `${files.length} selected workbooks`}? Unsaved changes will be lost.`)) {
+    if (sourceName !== 'No company workbook loaded' && !window.confirm(`Replace the current workspace with ${files.length === 1 ? `“${fileNames}”` : `${files.length} selected workbooks`}? Changes on this device that you have not exported will be lost.`)) {
       if (inputRef.current) inputRef.current.value = ''
       return
     }
@@ -63,14 +70,14 @@ export function AppShell() {
         const imported = await readWorkbook(files[0])
         replaceWorkbook(imported, files[0].name)
         setNoticeError(false)
-        setNotice(`Imported ${files[0].name} successfully. The workspace is saved locally in this browser, not to the cloud.`)
+        setNotice(`Imported ${files[0].name} successfully. The data is saved on this device only.`)
         return
       }
       const { readCompanySources } = await import('../lib/companyImport')
       const imported = await readCompanySources(files)
       replaceWorkbook(imported.data, 'MCCI source workbooks')
       setNoticeError(false)
-      setNotice([imported.summary, ...imported.warnings, 'The workspace is saved locally in this browser, not to the cloud.'].join(' '))
+      setNotice([imported.summary, ...imported.warnings, 'The data is saved on this device only.'].join(' '))
     } catch (error) {
       setNoticeError(true)
       setNotice(error instanceof Error ? error.message : 'Unable to read this workbook.')
@@ -80,13 +87,23 @@ export function AppShell() {
     }
   }
 
+  function loadNewestData() {
+    if (window.confirm('Load the newer data? The changes made on this device will be lost. Export them first if you need them.')) void loadNewest()
+  }
+
+  function lockDevice() {
+    if (window.confirm(edited
+      ? 'Lock this device? The changes made here will be removed. Export them first if you need them.'
+      : 'Lock this device? The password is needed to open the data again.')) lock()
+  }
+
   async function exportFile() {
     try {
       const { downloadWorkbook } = await import('../lib/workbook')
       downloadWorkbook(data)
       markExported()
       setNoticeError(false)
-      setNotice('Updated workbook downloaded. Upload it to OneDrive manually to synchronize.')
+      setNotice('Updated workbook downloaded. Other devices see these changes after this workbook is published with the website.')
     } catch (error) {
       setNoticeError(true)
       setNotice(error instanceof Error ? error.message : 'Unable to export the workbook.')
@@ -149,7 +166,7 @@ export function AppShell() {
         <FileSpreadsheet size={17} /> <span>Reports</span>
       </NavLink>
       <div className="sidebar-footer">
-        <div className="privacy-badge"><ShieldCheck size={16} /><span>Local browser processing</span></div>
+        <div className="privacy-badge"><ShieldCheck size={16} /><span>{builtInVersion ? 'Password-locked data' : 'Data on this device only'}</span></div>
         <div className="sidebar-version">MCCI Electrical Section <span>v1.0 · Company workbook required</span></div>
       </div>
     </>
@@ -167,7 +184,10 @@ export function AppShell() {
           <button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMobileOpen(true)}><Menu size={20} /></button>
           <div className="breadcrumbs"><span>Electrical Section</span><span className="crumb-slash">/</span><strong>{activeDefinition?.label ?? (location.pathname === '/bearing-specification' ? 'Bearing Specification' : location.pathname === '/reports' ? 'Reports' : 'Dashboard')}</strong></div>
           <div className="top-actions">
-            <div className="sync-status"><span className="status-dot" /> Manual sync</div>
+            <div className="sync-status">
+              <span className={`status-dot ${edited || !builtInVersion ? 'status-local' : ''}`} />
+              {builtInVersion && !edited ? `Data from ${publishedOn(builtInVersion)}` : 'Changes on this device only'}
+            </div>
             <div className="notification-wrap">
               <button
                 className={`icon-button notification-button ${purchaseAlerts.length ? 'has-alerts' : ''}`}
@@ -200,12 +220,17 @@ export function AppShell() {
                 <Link className="notification-footer-link" to="/safety-stock" onClick={() => setNotificationsOpen(false)}>Buka analisis safety stock <ArrowRight size={13} /></Link>
               </div>}
             </div>
-            <div className="profile-chip"><div className="profile-avatar">ES</div><div className="profile-name">Electrical Section<span>Workspace</span></div><ChevronDown size={14} /></div>
+            {builtInVersion
+              ? <button className="profile-chip profile-signout" onClick={lockDevice} title="Lock this device">
+                <div className="profile-avatar"><LockKeyhole size={13} /></div>
+                <div className="profile-name">Electrical Section<span>Lock this device</span></div>
+              </button>
+              : <div className="profile-chip"><div className="profile-avatar">ES</div><div className="profile-name">Electrical Section<span>Workspace</span></div></div>}
           </div>
         </header>
         <main className="page-content">
           <div className="workbook-strip">
-            <div className="workbook-info"><FileSpreadsheet size={16} /><span>{sourceName}</span>{dirty && <span className="unsaved-tag">Unsaved changes</span>}</div>
+            <div className="workbook-info"><FileSpreadsheet size={16} /><span>{sourceName}</span>{dirty && <span className="unsaved-tag">Not exported yet</span>}</div>
             <div className="workbook-actions">
               <button className="button button-muted button-small" onClick={() => void exportTemplate()}><ArrowDownToLine size={15} /> Blank template</button>
               <input ref={inputRef} className="hidden-input" type="file" accept=".xlsx,.xls,.xlsm" multiple onChange={(event) => void importFiles(event.target.files)} />
@@ -217,11 +242,15 @@ export function AppShell() {
             <span>{notice}</span><button aria-label="Dismiss message" onClick={() => setNotice('')}><X size={15} /></button>
           </div>}
           {persistenceError && <div className="notice notice-error" role="alert">{persistenceError}</div>}
+          {newerVersion && <div className="notice notice-info" role="status">
+            <span>Newer data was published on {publishedOn(newerVersion)}. This device still shows its own changes.</span>
+            <button className="notice-retry" onClick={loadNewestData}>Load the newer data</button>
+          </div>}
           {sourceName === 'No company workbook loaded' && <div className="notice notice-info" role="status">
             No company data is loaded. Import the approved Excel workbook; this app does not contain real equipment or inventory records.
           </div>}
           <Outlet />
-          <footer className="page-footer"><span>© 2026 MCCI Electrical Section</span><span>Excel-backed workspace <b>·</b> No automatic cloud sync</span></footer>
+          <footer className="page-footer"><span>© 2026 MCCI Electrical Section</span><span>Changes stay on this device until they are exported and published</span></footer>
         </main>
       </div>
     </div>

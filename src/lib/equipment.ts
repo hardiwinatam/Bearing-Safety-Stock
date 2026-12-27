@@ -22,3 +22,11 @@ export function normalizeBearingPosition(value: unknown): string {
   if (position === 'fanside') return 'Fan Side'
   return source
 }
+
+/** Grade A (including 1A/2A) is SDM and B/C/D (including numbered variants) is Daily. Anything else needs review. */
+export function overhaulClassFromMotorGrade(value: unknown): 'Daily' | 'SDM' | '' {
+  const grade = String(value ?? '').trim().toUpperCase().replace(/^GRADE\s*/, '').replace(/\s/g, '')
+  if (/^\d?A$/.test(grade)) return 'SDM'
+  if (/^\d?[BCD]$/.test(grade)) return 'Daily'
+  return ''
+}

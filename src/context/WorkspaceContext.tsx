@@ -1,127 +1,231 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { emptyWorkbook } from '../data/sheets'
 import { sheetNames, type WorkbookData } from '../types'
+import {
+  deriveKey, fetchLockedData, openData, packWorkbook, unpackWorkbook, type LockedData, type PackedWorkbook,
+} from '../lib/builtInData'
 import { WorkspaceContext, type WorkspaceContextValue } from './workspaceContextValue'
 
 const workspaceStorageKey = 'mcci-bearing-management-workspace-v1'
+const keyStorageKey = 'mcci-bearing-management-key-v1'
 const emptySourceName = 'No company workbook loaded'
 
-interface StoredWorkspace {
+interface Workspace {
   data: WorkbookData
   sourceName: string
+  /** Changes that were not exported yet. */
   dirty: boolean
+  /** Changes or an import since the built-in data was loaded. Exporting does not clear it. */
+  edited: boolean
+  builtInVersion: string
 }
 
-function isStoredWorkspace(value: unknown): value is StoredWorkspace {
-  if (!value || typeof value !== 'object') return false
-  const workspace = value as Partial<StoredWorkspace>
-  const data = workspace.data
-  if (!data || typeof data !== 'object') return false
-  return typeof workspace.sourceName === 'string'
-    && typeof workspace.dirty === 'boolean'
-    && sheetNames.every((name) => Array.isArray(data[name]))
-}
+const emptyWorkspace = (): Workspace =>
+  ({ data: emptyWorkbook(), sourceName: emptySourceName, dirty: false, edited: false, builtInVersion: '' })
 
-function parseStoredWorkspace(serialized: string): StoredWorkspace {
-  const parsed: unknown = JSON.parse(serialized)
-  if (!isStoredWorkspace(parsed)) {
+function parseWorkspace(serialized: string): Workspace {
+  const parsed = JSON.parse(serialized) as Partial<Workspace> & { sheets?: PackedWorkbook }
+  // Earlier versions stored the rows as `data`.
+  const data = parsed?.sheets ? unpackWorkbook(parsed.sheets) : parsed?.data
+  if (!data || typeof parsed.sourceName !== 'string' || !sheetNames.every((name) => Array.isArray(data[name]))) {
     throw new Error('Saved workspace has an invalid format.')
   }
-  return parsed
-}
-
-function readStoredWorkspace(): StoredWorkspace & { persistenceError: string } {
-  try {
-    const serialized = window.localStorage.getItem(workspaceStorageKey)
-    if (!serialized) {
-      return { data: emptyWorkbook(), sourceName: emptySourceName, dirty: false, persistenceError: '' }
-    }
-    return { ...parseStoredWorkspace(serialized), persistenceError: '' }
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : 'Browser storage is unavailable.'
-    return {
-      data: emptyWorkbook(),
-      sourceName: emptySourceName,
-      dirty: false,
-      persistenceError: `Could not restore the saved local workspace: ${reason}`,
-    }
+  const hasRows = Object.values(data).some((rows) => rows.length > 0)
+  return {
+    data,
+    sourceName: parsed.sourceName,
+    dirty: Boolean(parsed.dirty),
+    edited: parsed.edited ?? hasRows,
+    builtInVersion: parsed.builtInVersion ?? '',
   }
 }
 
-function saveStoredWorkspace(workspace: StoredWorkspace): string {
+const reasonOf = (error: unknown): string => error instanceof Error ? error.message : 'Browser storage is unavailable.'
+
+function readWorkspace(): { workspace: Workspace | null; error: string } {
   try {
-    window.localStorage.setItem(workspaceStorageKey, JSON.stringify(workspace))
+    const serialized = window.localStorage.getItem(workspaceStorageKey)
+    return { workspace: serialized ? parseWorkspace(serialized) : null, error: '' }
+  } catch (error) {
+    return { workspace: null, error: `Could not restore the data saved on this device: ${reasonOf(error)}` }
+  }
+}
+
+function saveWorkspace({ data, ...rest }: Workspace): string {
+  try {
+    window.localStorage.setItem(workspaceStorageKey, JSON.stringify({ ...rest, sheets: packWorkbook(data) }))
     return ''
   } catch (error) {
-    const reason = error instanceof Error ? error.message : 'Browser storage is unavailable.'
-    return `Could not save this workspace in the browser: ${reason}. Export the workbook to keep a separate copy.`
+    return `Could not save this workspace in the browser: ${reasonOf(error)}. Export the workbook to keep a separate copy.`
+  }
+}
+
+function readKey(): string {
+  try {
+    return window.localStorage.getItem(keyStorageKey) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function saveKey(key: string): void {
+  try {
+    if (key) window.localStorage.setItem(keyStorageKey, key)
+    else window.localStorage.removeItem(keyStorageKey)
+  } catch {
+    // Without storage the password is asked again next time.
   }
 }
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  const [initialWorkspace] = useState(readStoredWorkspace)
-  const [data, setData] = useState<WorkbookData>(initialWorkspace.data)
-  const [dirty, setDirty] = useState(initialWorkspace.dirty)
-  const [sourceName, setSourceName] = useState(initialWorkspace.sourceName)
-  const [persistenceError, setPersistenceError] = useState(initialWorkspace.persistenceError)
+  const [initial] = useState(readWorkspace)
+  const [workspace, setWorkspace] = useState<Workspace>(initial.workspace ?? emptyWorkspace)
+  const [persistenceError, setPersistenceError] = useState(initial.error)
+  const [access, setAccess] = useState<WorkspaceContextValue['access']>('loading')
+  const [accessError, setAccessError] = useState('')
+  const [newerVersion, setNewerVersion] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const [lockedData, setLockedData] = useState<LockedData | null>(null)
+  const lockedRef = useRef<LockedData | null>(null)
+
+  const store = useCallback((next: Workspace) => {
+    setPersistenceError(saveWorkspace(next))
+    setWorkspace(next)
+  }, [])
+
+  /** Opens the published data with a key and makes it this device's data. */
+  const openBuiltIn = useCallback(async (locked: LockedData, key: string): Promise<boolean> => {
+    const opened = await openData(locked, key)
+    if (!opened) return false
+    saveKey(key)
+    store({ data: opened.data, sourceName: opened.name, dirty: false, edited: false, builtInVersion: locked.version })
+    setNewerVersion('')
+    setAccessError('')
+    setAccess('open')
+    return true
+  }, [store])
 
   useEffect(() => {
-    function restoreFromAnotherTab(event: StorageEvent) {
+    let active = true
+    async function start() {
+      const { workspace: saved } = readWorkspace()
+      try {
+        const locked = await fetchLockedData()
+        if (!active) return
+        lockedRef.current = locked
+        setLockedData(locked)
+        if (!locked || saved?.builtInVersion === locked.version) {
+          setAccess('open')
+          return
+        }
+        if (saved?.edited) {
+          // This device has its own work. Keep it, and let the person choose when to load the new data.
+          setNewerVersion(locked.version)
+          setAccess('open')
+          return
+        }
+        const key = readKey()
+        if (!key || !await openBuiltIn(locked, key)) {
+          if (active) setAccess('locked')
+        }
+      } catch (error) {
+        if (!active) return
+        if (saved?.builtInVersion || saved?.edited) {
+          setAccess('open')
+          return
+        }
+        setAccessError(`The data could not be loaded. Check the internet connection and try again. (${reasonOf(error)})`)
+        setAccess('locked')
+      }
+    }
+    void start()
+    return () => { active = false }
+  }, [attempt, openBuiltIn])
+
+  useEffect(() => {
+    function followOtherTab(event: StorageEvent) {
       if (event.key !== workspaceStorageKey) return
       if (event.newValue === null) {
-        setData(emptyWorkbook())
-        setSourceName(emptySourceName)
-        setDirty(false)
+        // Locked or cleared in another tab.
+        setWorkspace(emptyWorkspace())
         setPersistenceError('')
+        if (lockedRef.current) setAccess('locked')
         return
       }
       try {
-        const workspace = parseStoredWorkspace(event.newValue)
-        setData(workspace.data)
-        setSourceName(workspace.sourceName)
-        setDirty(workspace.dirty)
+        const next = parseWorkspace(event.newValue)
+        setWorkspace(next)
         setPersistenceError('')
+        if (next.builtInVersion && next.builtInVersion === lockedRef.current?.version) {
+          setNewerVersion('')
+          setAccess('open')
+        }
       } catch (error) {
-        const reason = error instanceof Error ? error.message : 'Saved workspace has an invalid format.'
-        setPersistenceError(`Could not load a workspace update from another tab: ${reason}`)
+        setPersistenceError(`Could not load a workspace update from another tab: ${reasonOf(error)}`)
       }
     }
-
-    window.addEventListener('storage', restoreFromAnotherTab)
-    return () => window.removeEventListener('storage', restoreFromAnotherTab)
+    window.addEventListener('storage', followOtherTab)
+    return () => window.removeEventListener('storage', followOtherTab)
   }, [])
 
   const value = useMemo<WorkspaceContextValue>(() => ({
-    data,
-    dirty,
-    sourceName,
+    data: workspace.data,
+    dirty: workspace.dirty,
+    edited: workspace.edited,
+    sourceName: workspace.sourceName,
     persistenceError,
-    setSheetRows: (sheetName, rows) => {
-      const nextData = { ...data, [sheetName]: rows }
-      setPersistenceError(saveStoredWorkspace({ data: nextData, sourceName, dirty: true }))
-      setData(nextData)
-      setDirty(true)
-    },
-    setSheetsRows: (updates) => {
-      const nextData = { ...data }
-      for (const [sheetName, rows] of Object.entries(updates)) {
-        if (rows) nextData[sheetName] = rows
+    access,
+    accessError,
+    canUnlock: lockedData !== null,
+    builtInVersion: workspace.builtInVersion,
+    newerVersion,
+    unlock: async (password) => {
+      const locked = lockedData
+      if (!locked) return
+      setAccessError('')
+      try {
+        const key = await deriveKey(password, locked.salt, locked.iterations)
+        if (!await openBuiltIn(locked, key)) setAccessError('That password is not correct.')
+      } catch (error) {
+        setAccessError(`The data could not be opened: ${reasonOf(error)}`)
       }
-      setPersistenceError(saveStoredWorkspace({ data: nextData, sourceName, dirty: true }))
-      setData(nextData)
-      setDirty(true)
     },
-    replaceWorkbook: (nextData, name) => {
-      setPersistenceError(saveStoredWorkspace({ data: nextData, sourceName: name, dirty: false }))
-      setData(nextData)
-      setSourceName(name)
-      setDirty(false)
+    retry: () => {
+      setAccessError('')
+      setAccess('loading')
+      setAttempt((current) => current + 1)
     },
-    markExported: () => {
-      setPersistenceError(saveStoredWorkspace({ data, sourceName, dirty: false }))
-      setDirty(false)
+    loadNewest: async () => {
+      const locked = lockedData
+      if (!locked) return
+      const key = readKey()
+      // This device's data stays saved until the password screen opens the new data.
+      if (!key || !await openBuiltIn(locked, key)) setAccess('locked')
     },
-  }), [data, dirty, persistenceError, sourceName])
+    lock: () => {
+      saveKey('')
+      try {
+        window.localStorage.removeItem(workspaceStorageKey)
+      } catch (error) {
+        setPersistenceError(`Could not remove the data from this device: ${reasonOf(error)}`)
+        return
+      }
+      setWorkspace(emptyWorkspace())
+      setNewerVersion('')
+      setAccess('locked')
+    },
+    setSheetRows: (sheetName, rows) =>
+      store({ ...workspace, data: { ...workspace.data, [sheetName]: rows }, dirty: true, edited: true }),
+    setSheetsRows: (updates) => {
+      const data = { ...workspace.data }
+      for (const [sheetName, rows] of Object.entries(updates)) {
+        if (rows) data[sheetName] = rows
+      }
+      store({ ...workspace, data, dirty: true, edited: true })
+    },
+    replaceWorkbook: (data, sourceName) => store({ ...workspace, data, sourceName, dirty: false, edited: true }),
+    markExported: () => store({ ...workspace, dirty: false }),
+  }), [workspace, persistenceError, access, accessError, lockedData, newerVersion, openBuiltIn, store])
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
 }

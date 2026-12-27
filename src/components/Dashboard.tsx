@@ -33,8 +33,18 @@ export function Dashboard() {
   const dailyDemand = results.reduce((sum, item) => sum + item.scheduledDailyDemand, 0)
   const conditionalShutdownDemand = results.reduce((sum, item) => sum + item.conditionalShutdownDemand, 0)
   const gradeReviewDemand = results.reduce((sum, item) => sum + item.unclassifiedScheduledDemand, 0)
+  const overdueDemand = results.reduce((sum, item) => sum + item.overdueDemand, 0)
+  const overdueReviewDemand = results.reduce((sum, item) => sum + item.overdueReviewDemand, 0)
   const onHandTotal = (data.Inventory ?? []).reduce((sum, item) => sum + Math.max(0, Number(item['Quantity On Hand'] ?? 0) || 0), 0)
   const equipment = data.Equipment_Master ?? []
+  const linkableMotors = new Set(equipment
+    .filter((item) => isInductionMotor(item['Equipment Type']) && item['Operating Status'] !== 'Demolished')
+    .map((item) => String(item['Equipment ID'] ?? '')))
+  const motorPositions = (data.Bearing_Mapping ?? []).filter((item) => linkableMotors.has(String(item['Equipment ID'] ?? '')))
+  const unlinkedPositions = motorPositions.filter((item) => {
+    const bearingId = String(item['Bearing ID'] ?? '')
+    return !bearingId || bearingId.startsWith('OBS-BRG-')
+  }).length
   const inductionMotorCount = equipment.filter((item) => isInductionMotor(item['Equipment Type'])).length
   const cycloCount = equipment.filter((item) => String(item['Equipment Type'] ?? '').toLowerCase().includes('cyclo')).length
   const biereCount = equipment.filter((item) => String(item['Equipment Type'] ?? '').toLowerCase() === 'biere').length
@@ -71,8 +81,8 @@ export function Dashboard() {
           <p>Prioritas pembelian berdasarkan posisi stok, buffer safety stock, dan kebutuhan overhaul terjadwal.</p>
         </div>
         <div className="heading-actions">
-          <span className={`stock-health-pill ${stockoutCount ? 'is-critical' : purchaseAlerts.length ? 'is-warning' : 'is-healthy'}`}>
-            <i /> {stockoutCount ? `${stockoutCount} stok kosong` : purchaseAlerts.length ? `${purchaseAlerts.length} perlu pembelian` : 'Stok sesuai target'}
+          <span className={`stock-health-pill ${!results.length ? 'is-warning' : stockoutCount ? 'is-critical' : purchaseAlerts.length ? 'is-warning' : 'is-healthy'}`}>
+            <i /> {!results.length ? 'Belum ada data stok' : stockoutCount ? `${stockoutCount} stok kosong` : purchaseAlerts.length ? `${purchaseAlerts.length} perlu pembelian` : 'Stok sesuai target'}
           </span>
           <Link className="button button-primary button-small" to="/safety-stock">Buka analisis <ArrowRight size={14} /></Link>
         </div>
@@ -93,7 +103,7 @@ export function Dashboard() {
         </article>
         <article className="stock-kpi-card">
           <div className="stock-kpi-icon green"><PackageCheck size={18} /></div>
-          <span>Kebutuhan Daily 12 bulan</span><strong>{dailyDemand}</strong><small>Unit bearing dari jadwal overhaul</small>
+          <span>Kebutuhan Daily 12 bulan</span><strong>{dailyDemand}</strong><small>{overdueDemand ? `Termasuk ${overdueDemand} unit overhaul terlambat` : 'Unit bearing dari jadwal overhaul'}</small>
         </article>
         <article className="stock-kpi-card">
           <div className="stock-kpi-icon purple"><ShieldAlert size={18} /></div>
@@ -126,7 +136,7 @@ export function Dashboard() {
           </div>
           <div className="table-scroll">
             <table className="data-table stock-alert-table">
-              <thead><tr><th>STATUS</th><th>KODE BEARING</th><th>NET STOCK</th><th>STOCK TARGET</th><th>KURANGI / BELI</th><th>CAKUPAN TARGET</th></tr></thead>
+              <thead><tr><th>STATUS</th><th>KODE BEARING</th><th>NET STOCK</th><th>STOCK TARGET</th><th>KEKURANGAN / BELI</th><th>CAKUPAN TARGET</th></tr></thead>
               <tbody>
                 {visibleAlerts.map((item) => <tr key={item.bearingId}>
                   <td><span className={`status-pill ${item.alertStatus === 'stockout' ? 'status-overdue' : 'status-warning'}`}>{item.alertStatus === 'stockout' ? 'Stok kosong' : 'Perlu beli'}</span></td>
@@ -163,6 +173,8 @@ export function Dashboard() {
       <section className="stock-demand-strip">
         <div><strong>Demand historis</strong><span>{trackerYears} tahun tracker digunakan dalam perhitungan buffer.</span></div>
         <div><strong>SDM belum terjadwal: {conditionalShutdownDemand}</strong><span>Masukkan tahun/tanggal shutdown untuk menjadikannya demand terkonfirmasi.</span></div>
+        {overdueReviewDemand > 0 && <div><strong>Overhaul lama perlu dicek: {overdueReviewDemand} unit</strong><span>Jadwal lebih dari satu tahun lalu yang belum tercatat selesai. Belum masuk target.</span></div>}
+        {unlinkedPositions > 0 && <div><strong>Belum terhubung ke stok: {unlinkedPositions.toLocaleString()} dari {motorPositions.length.toLocaleString()} posisi bearing</strong><span>Kode di data motor belum cocok dengan satu item stok, jadi kebutuhannya belum dihitung.</span></div>}
         <div><strong>Equipment sebagai konteks</strong><span>{equipment.length.toLocaleString()} equipment · {inductionMotorCount.toLocaleString()} induction motor · {cycloCount} Cyclo · {biereCount} Biere</span></div>
       </section>
 

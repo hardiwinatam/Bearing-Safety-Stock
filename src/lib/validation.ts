@@ -22,6 +22,11 @@ export function validateRows(sheetName: string, rows: DataRow[], data?: Workbook
     })
     if (duplicateTag) return 'Equipment Tag values must be unique when provided.'
   }
+  if (knownName === 'Inventory') {
+    const bearingIds = rows.map((row) => String(row['Bearing ID'] ?? '').trim()).filter(Boolean)
+    const duplicate = bearingIds.find((id, index) => bearingIds.indexOf(id) !== index)
+    if (duplicate) return `Bearing ${duplicate} already has an inventory record. Edit that record instead of adding another.`
+  }
   if (knownName === 'Bearing_Mapping') {
     const positions = rows
       .map((row) => `${String(row['Equipment ID'] ?? '').trim()}|${String(row['Bearing Position'] ?? '').trim().toLowerCase()}`)
@@ -60,16 +65,6 @@ export function validateRows(sheetName: string, rows: DataRow[], data?: Workbook
         return id && !equipmentIds.has(id)
       })?.['Equipment ID']
       if (unknownReference) return `Cannot change Equipment ID while it is referenced by other records (${String(unknownReference)}).`
-    }
-    if (knownName === 'Work_Orders') {
-      const workOrderIds = new Set(rows.map((row) => String(row['Work Order ID'] ?? '').trim()))
-      const unknownReference = ['Maintenance_History', 'Stock_Transactions']
-        .flatMap((name) => data[name] ?? [])
-        .find((row) => {
-          const id = String(row['Work Order ID'] ?? '').trim()
-          return id && !workOrderIds.has(id)
-        })?.['Work Order ID']
-      if (unknownReference) return `Cannot change Work Order ID while it is referenced by history or stock transactions (${String(unknownReference)}).`
     }
     if (knownName === 'Spare_Motor') {
       const spareMotorIds = new Set(rows.map((row) => String(row['Spare Motor ID'] ?? '').trim()))
@@ -127,4 +122,13 @@ export function validateRows(sheetName: string, rows: DataRow[], data?: Workbook
     }
   }
   return null
+}
+
+/** Blocks renaming a work order that history or stock transactions already point to. */
+export function validateWorkOrderRename(previousId: string, nextId: string, data: WorkbookData): string | null {
+  if (!previousId || previousId === nextId) return null
+  const referenced = ['Maintenance_History', 'Stock_Transactions']
+    .flatMap((name) => data[name] ?? [])
+    .some((row) => String(row['Work Order ID'] ?? '').trim() === previousId)
+  return referenced ? `Cannot change Work Order ID ${previousId} while history or stock transactions refer to it.` : null
 }

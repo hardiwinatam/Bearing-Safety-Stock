@@ -83,6 +83,23 @@ a { color: inherit; text-decoration: none; }
 .profile-name { color: #253950; font-size: 10px; font-weight: 650; }
 .profile-name span { display: block; font-size: 8px; color: #8a97a4; font-weight: 400; margin-top: 2px; }
 .profile-chip > svg { color: #96a2ae; }
+.profile-signout { border: 0; background: transparent; text-align: left; cursor: pointer; }
+.profile-signout:hover .profile-name { color: #2874d0; }
+.status-local { background: #e7a033; box-shadow: 0 0 0 3px #e7a03320; }
+.notice-retry { flex: none; text-decoration: underline; font-weight: 650; }
+.shared-access-page { min-height: 100vh; display: grid; place-items: center; padding: 22px; background: #f3f6f9; }
+.shared-access-card { width: min(100%, 410px); display: flex; flex-direction: column; gap: 12px; padding: 29px; background: white; border: 1px solid #e3e9ef; border-radius: 12px; box-shadow: 0 16px 45px #18324b12; }
+.shared-access-brand { display: flex; align-items: center; gap: 9px; color: #2874d0; font-size: 10px; font-weight: 750; letter-spacing: .8px; }
+.shared-access-icon { color: #2874d0; }
+.shared-access-card h1 { margin: 4px 0 0; color: #172b42; font-size: 21px; }
+.shared-access-card p { margin: 0 0 4px; color: #718196; font-size: 12px; line-height: 1.6; }
+.shared-access-card label { color: #46596f; font-size: 11px; font-weight: 650; }
+.shared-access-card input { width: 100%; min-height: 39px; padding: 8px 10px; border: 1px solid #dce4ec; border-radius: 6px; color: #172b42; font-size: 12px; }
+.shared-access-card input:focus { outline: 2px solid #2874d040; border-color: #2874d0; }
+.shared-access-card .button { min-height: 39px; margin-top: 3px; font-size: 11px; }
+.shared-access-card .button:disabled { opacity: .6; cursor: wait; }
+.shared-access-card small { color: #8593a1; font-size: 10px; line-height: 1.5; text-align: center; }
+.shared-access-error { padding: 9px 10px; border: 1px solid #f3d0ce; border-radius: 6px; background: #fff0ef; color: #a63d40; font-size: 11px; line-height: 1.5; }
 .page-content { max-width: 1580px; margin: 0 auto; padding: 18px 31px 15px; }
 .workbook-strip { background: #fff; min-height: 43px; border: 1px solid #e8edf2; border-radius: 7px; display: flex; align-items: center; justify-content: space-between; padding: 6px 9px 6px 13px; margin-bottom: 21px; }
 .workbook-info, .workbook-actions { display: flex; align-items: center; gap: 9px; }

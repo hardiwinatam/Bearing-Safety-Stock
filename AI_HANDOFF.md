@@ -2,6 +2,16 @@
 
 Dokumen ini merangkum konteks proyek agar AI atau developer lain dapat melanjutkan pekerjaan tanpa mengulang analisis dari awal.
 
+## Status (27 Desember 2026)
+
+- Pengguna menolak SQL/Supabase dan tautan otomatis ke Excel/SharePoint. Data dari tiga workbook perusahaan sekarang ikut dipublikasikan bersama situs dalam `public/built-in-data.json`, terenkripsi dengan satu kata sandi tim. Lihat "Built-in data" di `README.md`.
+- Jangan pernah commit workbook, data terbuka, atau kata sandi. Publikasi memerlukan persetujuan pengguna.
+- Edit di satu perangkat tetap di perangkat itu sampai diekspor, dikunci dengan `npm run data`, dan dipublikasikan.
+- Kolom tahun (2005–2026) pada tracker adalah catatan overhaul selesai (`O`). Kolom `SDM 2024`/`Daily 2024` adalah rencana dan tidak lagi dihitung sebagai histori.
+- 912 dari 1.897 posisi bearing motor induksi belum terhubung ke stok, terutama karena data motor menulis `6308 ZZ` sedangkan stok punya `6308 ZZC3` dan `6308 ZZCM`. Kebutuhannya tidak dihitung. Keputusan pengguna (27 Desember 2026): biarkan dulu, jangan menebak CM atau C3.
+- Angka pada "Status data impor terakhir" di bawah berasal dari versi lama. Hasil 27 Desember 2026: 47 kode perlu dibeli (134 unit), 31 stok kosong, 38 unit Daily, 128 unit SDM, 119 unit perlu review grade.
+- Tes perbaikan ada di `src/lib/regressions.test.ts` dan `src/lib/builtInData.test.ts`.
+
 ## Proyek dan cara menjalankan
 
 - Folder proyek: `C:\Users\hardi\Downloads\Spare Bearing Website\Codingan`
@@ -14,7 +24,7 @@ Dokumen ini merangkum konteks proyek agar AI atau developer lain dapat melanjutk
   ```
 
 - URL lokal: `http://127.0.0.1:5173/#/`
-- Ini alamat lokal, bukan situs publik. Data workspace disimpan di `localStorage` browser yang sama; tidak ada sinkronisasi cloud otomatis. Gunakan **Export Excel** lalu unggah ke OneDrive untuk menyimpan/membagikan workbook.
+- Ini alamat lokal, bukan situs publik. Versi yang sudah terverifikasi sebelumnya menyimpan data workspace di `localStorage` browser yang sama.
 - Sumber Excel tetap berada di komputer pengguna dan perlu dipilih saat impor:
   - `C:\Users\hardi\Downloads\BEARINGS STOCK - REV 19-10-2026.xlsm`
   - `C:\Users\hardi\Downloads\Electrical Motor Data Base - MCCI ( All ).rev4.xlsx`
@@ -69,7 +79,7 @@ Angka berikut berasal dari workbook yang saat ini tersedia saat sesi handoff dan
 - Pada halaman Safety Stock, expand kode bearing untuk melihat daftar ringkas motor induksi; pilih satu motor untuk membuka spesifikasi, posisi bearing, status verifikasi mapping, event overhaul individual (tahun, kategori, sumber, remarks), dan jadwal berikutnya.
 - Filter Safety Stock mendukung pencarian kode bearing/motor, kondisi stok, area, serta kelas demand Daily/SDM/Grade review. Ringkasan, catatan, result count, dan tabel mengikuti filter yang dipilih; formula per bearing tidak berubah.
 - Form Work Order memilih motor induksi dan mempratinjau kode/jumlah bearing dari Bearing_Mapping; bearing tidak dipilih manual agar issue sesuai spesifikasi motor. Tombol **Complete & issue** membuat Maintenance History dan transaksi Stock Out bearing terpetakan, serta opsional motor spare yang kompatibilitasnya sudah disetujui; stok Inventory dan Spare Motor berkurang bersamaan. Sistem menolak stok kurang, mapping yang belum jelas, atau Work Order yang sudah punya histori/transaksi agar tidak terjadi pengurangan ganda.
-- Workspace impor dan edit disimpan pada browser lokal yang sama; aplikasi tetap tidak terhubung ke cloud.
+- Workspace impor dan edit disimpan pada browser lokal yang sama.
 
 ## File kode yang relevan
 
@@ -82,18 +92,10 @@ Angka berikut berasal dari workbook yang saat ini tersedia saat sesi handoff dan
 - `src/data/sheets.ts` — skema kolom worksheet.
 - `src/index.css` — styling dashboard, responsif, dan popover notifikasi.
 
-## Verifikasi terakhir
-
-Pada perubahan terakhir yang diverifikasi:
+## Verifikasi
 
 ```powershell
 npm.cmd test
 npm.cmd run build
 npm.cmd run lint
 ```
-
-Hasil: 23 tes lulus, build berhasil, lint berhasil.
-
-## Saran prompt untuk AI berikutnya
-
-> Baca `AI_HANDOFF.md` dan telusuri proyek pada folder `Codingan`. Pertahankan aturan bisnis dan batasan sumber data di dokumen ini. Sebelum mengubah perhitungan safety stock, periksa `src/lib/safetyStock.ts` dan tesnya; sebelum mengubah import, periksa `src/lib/companyImport.ts` dan tesnya. Jalankan tes, build, dan lint setelah perubahan. Jangan mengasumsikan alamat localhost dapat diakses dari perangkat lain atau mengunggah data perusahaan ke layanan eksternal.

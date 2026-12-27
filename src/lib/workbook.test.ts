@@ -15,7 +15,7 @@ describe('Excel workbook validation and round-trip', () => {
 
     expect(validateWorkbook(workbook).valid).toBe(true)
     expect(workbook.SheetNames.filter((name) => name !== 'Custom_Notes')).toHaveLength(12)
-    expect(workbook.Sheets.Work_Orders['!ref']).toBe('A1:J1')
+    expect(workbook.Sheets.Work_Orders['!ref']).toBe('A1:K1')
     expect(roundTrip.Work_Orders).toHaveLength(0)
     expect(roundTrip.Custom_Notes[0].Note).toBe('Keep this extra sheet')
   })

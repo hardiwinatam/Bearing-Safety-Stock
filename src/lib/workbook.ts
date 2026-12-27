@@ -3,6 +3,7 @@ import { columnsBySheet, emptyWorkbook, optionalColumnsBySheet } from '../data/s
 import { sheetNames, type DataRow, type SheetName, type WorkbookData } from '../types'
 import { normalizeBearingPosition, normalizeEquipmentType } from './equipment'
 import { validateRows } from './validation'
+import { parseQuantity } from './values'
 
 const legacyColumnsBySheet: Partial<Record<SheetName, string[]>> = {
   Equipment_Master: ['Equipment ID', 'Equipment Tag', 'Equipment Name', 'Area', 'Process Unit', 'Equipment Configuration', 'Criticality', 'Operating Status', 'Remarks'],
@@ -14,6 +15,38 @@ const legacyColumnsBySheet: Partial<Record<SheetName, string[]>> = {
   Overhaul_Schedule: ['Schedule ID', 'Component ID', 'Last Overhaul Date', 'Overhaul Interval', 'Next Overhaul Date', 'Planned Shutdown', 'Schedule Status'],
   Work_Orders: ['Work Order ID', 'Equipment ID', 'Component ID', 'Maintenance Category', 'Maintenance Type', 'Planned Date', 'Actual Date', 'Maintenance Status', 'Required Bearing', 'Required Quantity', 'Remarks'],
   Spare_Compatibility: ['Compatibility ID', 'Spare Motor ID', 'Component ID', 'Voltage Compatible', 'Frequency Compatible', 'RPM Compatible', 'Frame Compatible', 'Mounting Compatible', 'Shaft Compatible', 'Electrical Compatible', 'Operational Suitability', 'Approval Status', 'Approved By', 'Remarks'],
+}
+
+const quantityColumnsBySheet: Partial<Record<SheetName, string[]>> = {
+  Inventory: ['Quantity On Hand', 'Quantity Reserved', 'Quantity On Order', 'Minimum Stock', 'Safety Stock', 'Reorder Point', 'Maximum Stock'],
+  Stock_Transactions: ['Quantity', 'Received From Order'],
+  Bearing_Mapping: ['Quantity per Position'],
+  Maintenance_History: ['Quantity Replaced'],
+  Work_Orders: ['Required Quantity'],
+  Spare_Motor: ['Quantity'],
+  Safety_Stock_Analysis: ['Safety Stock'],
+}
+
+/**
+ * Makes cells read by value instead of by display format: a date becomes YYYY-MM-DD whatever
+ * its Excel format is, and a number keeps its digits without separators or rounding.
+ */
+export function readCellValues(workbook: XLSX.WorkBook): XLSX.WorkBook {
+  for (const sheet of Object.values(workbook.Sheets)) {
+    for (const [address, cell] of Object.entries(sheet) as Array<[string, XLSX.CellObject]>) {
+      if (address.startsWith('!') || cell?.t !== 'n' || typeof cell.v !== 'number') continue
+      const format = String(cell.z ?? 'General')
+      if (XLSX.SSF.is_date(format)) {
+        const date = cell.v >= 1 ? XLSX.SSF.parse_date_code(cell.v) : null
+        if (!date) continue
+        const iso = `${String(date.y).padStart(4, '0')}-${String(date.m).padStart(2, '0')}-${String(date.d).padStart(2, '0')}`
+        Object.assign(cell, { t: 's', v: iso, w: iso })
+      } else if (/[#0][,.][#0]/.test(format) && !format.includes('%')) {
+        cell.w = String(cell.v)
+      }
+    }
+  }
+  return workbook
 }
 
 export interface WorkbookValidation {
@@ -61,7 +94,6 @@ export function normalizeWorkbookData(source: WorkbookData): WorkbookData {
   }
 
   for (const equipment of equipmentRows) {
-    if (!equipment['Motor Grade'] && equipment.Criticality) equipment['Motor Grade'] = equipment.Criticality
     equipment['Equipment Type'] = normalizeEquipmentType(
       equipment['Equipment Type'] || equipment['Equipment Configuration'],
     )
@@ -111,6 +143,14 @@ export function normalizeWorkbookData(source: WorkbookData): WorkbookData {
     delete row.Width
     return row
   })
+  for (const [sheetName, columns] of Object.entries(quantityColumnsBySheet)) {
+    for (const row of data[sheetName] ?? []) {
+      for (const column of columns) {
+        const value = row[column]
+        if (typeof value === 'string' && value.includes(',')) row[column] = parseQuantity(value) ?? value
+      }
+    }
+  }
   delete data.Component_Master
   return data
 }
@@ -181,7 +221,7 @@ export function validateWorkbook(workbook: XLSX.WorkBook): WorkbookValidation {
 }
 
 export async function readWorkbook(file: File): Promise<WorkbookData> {
-  const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false })
+  const workbook = readCellValues(XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false, cellNF: true }))
   const validation = validateWorkbook(workbook)
   if (!validation.valid) {
     throw new Error(validation.errors.join('\n'))
@@ -192,12 +232,15 @@ export async function readWorkbook(file: File): Promise<WorkbookData> {
     if (!sheet) continue
     data[sheetName] = XLSX.utils.sheet_to_json<DataRow>(sheet, { defval: '', raw: false })
   }
+  if (Object.values(data).every((rows) => rows.length === 0)) {
+    throw new Error('This workbook has headings but no records, so it was not imported. Your current data is unchanged.')
+  }
   return normalizeWorkbookData(data)
 }
 
-export function createWorkbook(data: WorkbookData): XLSX.WorkBook {
+export function createWorkbook(data: WorkbookData, names: readonly SheetName[] = sheetNames): XLSX.WorkBook {
   const workbook = XLSX.utils.book_new()
-  for (const sheetName of sheetNames) {
+  for (const sheetName of names) {
     const rows = data[sheetName] ?? []
     const extraHeaders = Array.from(new Set(rows.flatMap((item) => Object.keys(item))))
       .filter((header) => !columnsBySheet[sheetName].includes(header))
@@ -226,6 +269,11 @@ export function serializeWorkbook(data: WorkbookData): ArrayBuffer {
 
 export function downloadWorkbook(data: WorkbookData, filename = 'MCCI_Bearing_Database.xlsx'): void {
   XLSX.writeFile(createWorkbook(data), filename, { compression: true })
+}
+
+/** Exports one table. The file has only that sheet, so it cannot be imported over a full workspace by mistake. */
+export function downloadSheet(sheetName: SheetName, rows: DataRow[]): void {
+  XLSX.writeFile(createWorkbook({ [sheetName]: rows }, [sheetName]), `${sheetName}.xlsx`, { compression: true })
 }
 
 export function downloadTemplate(): void {

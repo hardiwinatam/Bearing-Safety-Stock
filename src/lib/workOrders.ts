@@ -1,6 +1,6 @@
-import { isInductionMotor } from './equipment'
+import { isInductionMotor, overhaulClassFromMotorGrade } from './equipment'
 import { reconcileStockTransaction } from './inventory'
-import { hasSameScheduleOrder } from './safetyStock'
+import { findScheduleForOrder, reservedForOrder } from './safetyStock'
 import type { DataRow, WorkbookData } from '../types'
 
 export interface WorkOrderBearingDemand {
@@ -126,7 +126,8 @@ export function completeWorkOrder(
   if (!maintenanceType.includes('overhaul')) return { updates: null, error: 'Only overhaul work orders can issue mapped overhaul bearings automatically.' }
   if (['completed', 'cancelled'].includes(status)) return { updates: null, error: 'This work order is already completed or cancelled.' }
   if ((data.Maintenance_History ?? []).some((row) => String(row['Work Order ID'] ?? '').trim() === workOrderId)
-    || (data.Stock_Transactions ?? []).some((row) => String(row['Work Order ID'] ?? '').trim() === workOrderId)) {
+    || (data.Stock_Transactions ?? []).some((row) => String(row['Work Order ID'] ?? '').trim() === workOrderId
+      && !['Reservation', 'Release Reservation'].includes(String(row['Transaction Type'] ?? '')))) {
     return { updates: null, error: `Work order ${workOrderId} already has linked history or stock transactions. Review those records before processing it again.` }
   }
   const dateParts = completion.actualDate.match(/^(\d{4})-(\d{2})-(\d{2})$/)
@@ -139,12 +140,12 @@ export function completeWorkOrder(
   if (!completion.maintenanceCategory.trim()) {
     return { updates: null, error: 'Select the maintenance category.' }
   }
-  const grade = String(equipment?.['Motor Grade'] ?? '').trim().toUpperCase().replace(/^\d+/, '')
+  const gradeClass = overhaulClassFromMotorGrade(equipment?.['Motor Grade'])
   const shutdownCategory = /shutdown|sdm/i.test(completion.maintenanceCategory)
-  if (grade === 'A' && !shutdownCategory) {
+  if (gradeClass === 'SDM' && !shutdownCategory) {
     return { updates: null, error: 'Grade A motors must use the SDM maintenance category.' }
   }
-  if (['B', 'C', 'D'].includes(grade) && shutdownCategory) {
+  if (gradeClass === 'Daily' && shutdownCategory) {
     return { updates: null, error: 'Grade B, C, and D motors must use a Daily maintenance category.' }
   }
 
@@ -165,7 +166,23 @@ export function completeWorkOrder(
 
   const existingHistoryIds = new Set((data.Maintenance_History ?? []).map((row) => String(row['History ID'] ?? '')))
   const existingTransactionIds = new Set((data.Stock_Transactions ?? []).map((row) => String(row['Transaction ID'] ?? '')))
-  const transactions: DataRow[] = demand.items.map((item) => ({
+  const releases: DataRow[] = demand.items.flatMap((item) => {
+    const reserved = reservedForOrder(data.Stock_Transactions ?? [], workOrderId, item.bearingId)
+    return reserved > 0 ? [{
+      'Transaction ID': uniqueId('TXN', `${workOrderId}-${item.bearingId}-release`, existingTransactionIds),
+      'Item Type': 'Bearing',
+      'Bearing ID': item.bearingId,
+      'Spare Motor ID': '',
+      'Transaction Type': 'Release Reservation',
+      Quantity: reserved,
+      'Work Order ID': workOrderId,
+      'Transaction Date': completion.actualDate,
+      'Storage Location': '',
+      'Authorized By': '',
+      Remarks: `Reservation used by work order ${workOrderId}.`,
+    }] : []
+  })
+  const transactions: DataRow[] = releases.concat(demand.items.map((item) => ({
     'Transaction ID': uniqueId('TXN', `${workOrderId}-${item.bearingId}`, existingTransactionIds),
     'Item Type': 'Bearing',
     'Bearing ID': item.bearingId,
@@ -177,7 +194,7 @@ export function completeWorkOrder(
     'Storage Location': String((data.Inventory ?? []).find((row) => String(row['Bearing ID'] ?? '') === item.bearingId)?.['Storage Location'] ?? ''),
     'Authorized By': '',
     Remarks: `Bearing issued for ${String(workOrder['Maintenance Type'] ?? 'overhaul')} on ${String(equipment?.['Equipment Tag'] || equipmentId)}.`,
-  }))
+  })))
   if (spareMotor) {
     transactions.push({
       'Transaction ID': uniqueId('TXN', `${workOrderId}-${completion.spareMotorId}`, existingTransactionIds),
@@ -198,7 +215,14 @@ export function completeWorkOrder(
   let spareMotors = data.Spare_Motor ?? []
   for (const transaction of transactions) {
     const reconciliation = reconcileStockTransaction(inventory, null, transaction, spareMotors)
-    if (reconciliation.error) return { updates: null, error: reconciliation.error }
+    if (reconciliation.error) {
+      return {
+        updates: null,
+        error: reconciliation.error.startsWith('Reservation for')
+          ? `${reconciliation.error} Some of this stock is reserved for other work. Release that reservation, or enter this Work Order ID on it.`
+          : reconciliation.error,
+      }
+    }
     inventory = reconciliation.inventory
     spareMotors = reconciliation.spareMotors
   }
@@ -225,8 +249,9 @@ export function completeWorkOrder(
       ? { ...row, 'Maintenance Status': 'Completed', 'Maintenance Category': completion.maintenanceCategory, 'Actual Date': completion.actualDate }
       : row,
   )
+  const completedSchedule = findScheduleForOrder(workOrder, data.Overhaul_Schedule ?? [])
   const schedules = (data.Overhaul_Schedule ?? []).map((schedule) =>
-    hasSameScheduleOrder(workOrder, schedule, equipmentId)
+    schedule === completedSchedule
       ? { ...schedule, 'Schedule Status': 'Completed', 'Last Overhaul Date': completion.actualDate, 'Last Overhaul Year': completion.actualDate.slice(0, 4) }
       : schedule,
   )

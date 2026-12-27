@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx'
 import { emptyWorkbook } from '../data/sheets'
-import { normalizeEquipmentType } from './equipment'
+import { normalizeEquipmentType, overhaulClassFromMotorGrade } from './equipment'
+import { readCellValues } from './workbook'
 import type { DataRow, WorkbookData } from '../types'
 
 interface SourceWorkbook {
@@ -156,6 +157,15 @@ function isCompletedOverhaulMarker(value: unknown): boolean {
   return /^v+$/i.test(text(value).replace(/\s/g, ''))
 }
 
+/** A finished overhaul in a year column is marked with the letter O, and sometimes with V. */
+function isYearColumnMarker(value: unknown): boolean {
+  return /^[ov]$/i.test(text(value))
+}
+
+function isDemolished(remarks: unknown): boolean {
+  return /\bdemolish/i.test(text(remarks))
+}
+
 function maintenanceCategory(overhaulClass: string): string {
   if (overhaulClass === 'Daily') return 'Daily Planned Maintenance'
   if (overhaulClass === 'SDM') return 'Shutdown Maintenance (SDM)'
@@ -170,15 +180,29 @@ function normalizeOverhaulClass(value: unknown): string {
   return isPlaceholder(source) ? 'Unclassified' : text(value)
 }
 
-function overhaulClassFromMotorGrade(value: unknown): 'Daily' | 'SDM' | '' {
-  const grade = text(value).toUpperCase().replace(/^GRADE\s*/, '').replace(/\s/g, '')
-  if (/^(?:1|2)?A$/.test(grade)) return 'SDM'
-  if (/^(?:1|2)?[BCD]$/.test(grade)) return 'Daily'
-  return ''
-}
-
 function bearingKey(value: unknown): string {
   return text(value).toLowerCase().replace(/[^a-z0-9]/g, '')
+}
+
+/**
+ * True when a stock description is this bearing code, optionally followed by a separate word such as the
+ * maker ("6001 ZZC3 NSK"). A suffix joined to the code (22222E and 22222EK) or a clearance class
+ * (6312 ZZ and 6312 ZZ C3) is a different bearing.
+ */
+function descriptionMatchesCode(description: string, code: string): boolean {
+  const key = bearingKey(code)
+  if (!key) return false
+  let matched = 0
+  let index = 0
+  for (; index < description.length && matched < key.length; index += 1) {
+    const character = bearingKey(description[index])
+    if (!character) continue
+    if (character !== key[matched]) return false
+    matched += 1
+  }
+  if (matched < key.length) return false
+  const rest = description.slice(index)
+  return !rest.trim() || /^\s/.test(rest) && !/^\s*[/-]?\s*(?:C[1-5]|CM|CN|K)\b/i.test(rest)
 }
 
 function equipmentTagKey(value: unknown): string {
@@ -228,15 +252,22 @@ export async function readCompanySources(files: File[]): Promise<CompanyImportRe
   }
   const workbooks = await Promise.all(files.map(async (file) => ({
     fileName: file.name,
-    workbook: XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false }),
+    workbook: readCellValues(XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false, cellNF: true })),
   })))
   const stock = findSourceTable(workbooks, ['Code', 'Item Name', 'Stok Akhir'], 'bearing-stock')
   const motors = findSourceTable(workbooks, ['Tag Number', 'Manufacture', 'Bearing (Coupling)', 'Bearing (Fan)'], 'motor database')
   const overhauls = findOverhaulSourceTable(workbooks)
-  const trackedHistoryYears = [...new Set(overhauls.headers.flatMap((header) => {
-    const match = header.match(/^(?:SDM|Daily)\s+((?:19|20|21)\d{2})$/i)
-    return match ? [match[1]] : []
-  }))].sort().join(', ')
+  // The tracker records finished overhauls in one column per year, headed by the year alone. Its "SDM 2024" and
+  // "Daily 2024" columns are the plan for that year, so they are used only when the year columns are missing.
+  const yearColumns = overhauls.headers.flatMap((header, index) => /^(19|20|21)\d{2}$/.test(header) ? [{ index, year: header }] : [])
+  const thisYear = new Date().getFullYear()
+  const trackedHistoryYears = [...new Set(yearColumns.length
+    // The current year is not finished, so it is not compared with full years.
+    ? yearColumns.map(({ year }) => year).filter((year) => Number(year) < thisYear)
+    : overhauls.headers.flatMap((header) => {
+      const match = header.match(/^(?:SDM|Daily)\s+((?:19|20|21)\d{2})$/i)
+      return match ? [match[1]] : []
+    }))].sort().join(', ')
   const spareMotors = findMatchingSourceTable(workbooks, ['LOKASI', 'TYPE MOTOR', 'AREA', 'TAG NO', 'QTY', 'STATUS', 'MANUFACTURE'])
   const data = emptyWorkbook()
 
@@ -283,10 +314,13 @@ export async function readCompanySources(files: File[]): Promise<CompanyImportRe
   function resolveBearingId(code: string): string {
     const keyCode = bearingKey(code)
     const matches = [...stockById.values()].filter((item) =>
-      keyCode.length >= 6 && bearingKey(item.description).startsWith(keyCode),
+      keyCode.length >= 6 && descriptionMatchesCode(item.description, code),
     )
     if (matches.length === 1) return matches[0].id
     reviewedBearingCodes.set(keyCode, code)
+    const nearMatch = keyCode.length >= 4
+      ? [...stockById.values()].find((item) => bearingKey(item.description).startsWith(keyCode))
+      : undefined
     if (matches.length > 1) ambiguousBearingCodes.add(keyCode)
     const existing = bearingRows.find((bearing) => bearingKey(bearing['Bearing Code']) === keyCode)
     if (existing) return String(existing['Bearing ID'])
@@ -306,7 +340,9 @@ export async function readCompanySources(files: File[]): Promise<CompanyImportRe
       'Packaging Quantity': '',
       Remarks: matches.length > 1
         ? 'Ambiguous match to bearing-stock descriptions; review before linking.'
-        : 'No matching bearing-stock description; review before linking.',
+        : nearMatch
+          ? `Similar stock item: ${nearMatch.description} (${nearMatch.id}). Confirm it is the same bearing before linking.`
+          : 'No matching bearing-stock description; review before linking.',
     })
     return bearingId
   }
@@ -387,6 +423,7 @@ export async function readCompanySources(files: File[]): Promise<CompanyImportRe
     if (matchedSourceKey) equipmentIdByTag.set(matchedSourceKey, equipmentId)
     const motorGrade = descriptiveText(masterValue('Motor Grade'))
     motorGradeByEquipmentId.set(equipmentId, motorGrade)
+    const demolished = isDemolished(valueAt(overhauls, motor.schedule ?? [], 'Remarks'))
     const remarks = [
       text(masterValue('Remaks-1')),
       text(masterValue('Remarks2')),
@@ -410,7 +447,7 @@ export async function readCompanySources(files: File[]): Promise<CompanyImportRe
       Mounting: '',
       Criticality: '',
       'Motor Grade': motorGrade,
-      'Operating Status': '',
+      'Operating Status': demolished ? 'Demolished' : '',
       Remarks: remarks.join('; '),
     })
 
@@ -436,7 +473,7 @@ export async function readCompanySources(files: File[]): Promise<CompanyImportRe
         'Verification Date': '',
         Remarks: `Source bearing label: ${code}`,
       })
-      if (unidentified) {
+      if (unidentified && !demolished) {
         identificationRows.push({
           'Identification ID': `ID-${String(identificationRows.length + 1).padStart(4, '0')}`,
           'Equipment ID': equipmentId,
@@ -578,11 +615,11 @@ export async function readCompanySources(files: File[]): Promise<CompanyImportRe
         'Spare Motor ID': '',
         'Transaction Type': transactionType,
         Quantity: quantity,
-        'Work Order ID': transactionType === 'Stock Out' ? text(row[start + 5]) : '',
+        'Work Order ID': '',
         'Transaction Date': transactionDate,
         'Storage Location': stockLocation(stockItem.sourceRow, stock),
         'Authorized By': '',
-        Remarks: '',
+        Remarks: text(row[start + 5]),
       })
     }
   }
@@ -591,6 +628,7 @@ export async function readCompanySources(files: File[]): Promise<CompanyImportRe
   const scheduleRows: DataRow[] = []
   const historyRows: DataRow[] = []
   let repeatedOverhaulMarkers = 0
+  let demolishedCount = 0
   let gradeClassConflictCount = 0
   for (const [tagKey, row] of scheduleByTag) {
     const equipmentId = equipmentIdByTag.get(tagKey)
@@ -606,6 +644,8 @@ export async function readCompanySources(files: File[]): Promise<CompanyImportRe
     }
     const maintenanceStrategy = descriptiveText(valueAt(overhauls, row, 'Maintenance Strategy'))
     if (lastYear || nextYear || !isPlaceholder(cycle)) {
+      const demolished = isDemolished(valueAt(overhauls, row, 'Remarks'))
+      if (demolished) demolishedCount++
       scheduleRows.push({
         'Schedule ID': `OVH-${String(scheduleRows.length + 1).padStart(4, '0')}`,
         'Equipment ID': equipmentId ?? '',
@@ -617,7 +657,7 @@ export async function readCompanySources(files: File[]): Promise<CompanyImportRe
         'Overhaul Interval': '',
         'Next Overhaul Date': '',
         'Planned Shutdown': '',
-        'Schedule Status': '',
+        'Schedule Status': demolished ? 'Cancelled' : '',
         'Last Overhaul Year': lastYear,
         'Next Overhaul Year': nextYear,
         'Source Cycle': cycle,
@@ -636,7 +676,12 @@ export async function readCompanySources(files: File[]): Promise<CompanyImportRe
     const sourceTag = text(valueAt(overhauls, selectedSchedule, 'Tag No.'))
     const events: Array<{ year: string; overhaulClass: string; marker: string }> = []
     for (const row of rows) {
-      for (const [index, header] of overhauls.headers.entries()) {
+      for (const { index, year } of yearColumns) {
+        const marker = text(row[index])
+        if (!isYearColumnMarker(marker) || events.some((event) => event.year === year)) continue
+        events.push({ year, overhaulClass: normalizeOverhaulClass(valueAt(overhauls, row, 'Daily/SDM')), marker })
+      }
+      for (const [index, header] of yearColumns.length ? [] : overhauls.headers.entries()) {
         const match = header.match(/^(SDM|Daily)\s+((?:19|20|21)\d{2})$/i)
         if (!match) continue
         const marker = text(row[index])
@@ -671,7 +716,7 @@ export async function readCompanySources(files: File[]): Promise<CompanyImportRe
         'Work Order ID': '',
         Remarks: event.marker === 'Last Execute'
           ? `Last execution recorded for year ${event.year}; no yearly tracker mark was available.`
-          : `Source tracker mark "${event.marker}" in ${event.overhaulClass} ${event.year}; counted as one overhaul event.`,
+          : `Source tracker mark "${event.marker}" in ${yearColumns.length ? '' : `${event.overhaulClass} `}${event.year}; counted as one overhaul event.`,
         'Maintenance Year': event.year,
         'Source Equipment Tag': sourceTag,
         'History Source': event.marker === 'Last Execute' ? 'Last Execute' : 'Yearly Tracker',
@@ -691,6 +736,7 @@ export async function readCompanySources(files: File[]): Promise<CompanyImportRe
     ...(unlinkedScheduleCount ? [`${unlinkedScheduleCount} overhaul records have tags not found in the motor database; they remain in the overhaul register without an equipment link.`] : []),
     ...(gradeClassConflictCount ? [`${gradeClassConflictCount} overhaul classes differ from the grade rule; Motor Grade was used (A/1A/2A = SDM, B/C/D variants = Daily). The tracker label remains in Source Overhaul Class for review.`] : []),
     ...(gradeReviewCount ? [`${gradeReviewCount} schedules have a missing or unsupported Motor Grade and are left as Grade review until classified.`] : []),
+    ...(demolishedCount ? [`${demolishedCount} motors are marked as demolished in the overhaul tracker. Their schedules are closed, so they need no bearings.`] : []),
     ...(repeatedOverhaulMarkers ? [`${repeatedOverhaulMarkers} repeated yearly tracker marks (for example, "vv") were counted as one overhaul event each; the source does not define them as multiple replacements.`] : []),
     ...(historyRows.length ? [`Imported ${historyRows.length} year-based overhaul events from explicit yearly tracker marks or Last Execute fallback; no exact dates or bearing quantities were invented.`] : []),
     ...(reviewedBearingCodes.size ? [`${reviewedBearingCodes.size} bearing labels need review before being linked to stock; ${ambiguousLabels} are ambiguous.`] : []),
