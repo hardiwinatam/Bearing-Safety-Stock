@@ -4,6 +4,7 @@ import { sheetNames, type WorkbookData } from '../types'
 import {
   deriveKey, fetchLockedData, openData, packWorkbook, unpackWorkbook, type LockedData, type PackedWorkbook,
 } from '../lib/builtInData'
+import { forgetPageState } from '../lib/usePageState'
 import { appendLog, logStorageKey, readLog, stampNewRecords } from '../lib/changeLog'
 import { readInitials } from '../lib/workOrderId'
 import { applyUndoStep, createUndoStep, undoLimit, type UndoStep } from '../lib/undo'
@@ -151,6 +152,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   /** Asks for the password again. Changes made on this device stay saved; the published data is removed. */
   const lock = useCallback(() => {
     saveKey('')
+    forgetPageState()
     if (!workspace.edited) {
       try {
         window.localStorage.removeItem(workspaceStorageKey)

@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react'
-import { Search } from 'lucide-react'
+import { useMemo } from 'react'
 import { useWorkspace } from '../context/useWorkspace'
 import { bearingMappingDefinition, bearingMasterDefinition } from '../data/sheets'
 import type { DataRow } from '../types'
+import { SearchField, SearchNotice } from './SearchField'
+import { usePageState } from '../lib/usePageState'
 import { ModulePage } from './ModulePage'
 
 type View = 'equipment' | 'assignments' | 'catalog'
@@ -11,8 +12,8 @@ const value = (row: DataRow | undefined, key: string): string => String(row?.[ke
 
 export function BearingSpecificationPage() {
   const { data } = useWorkspace()
-  const [view, setView] = useState<View>('equipment')
-  const [query, setQuery] = useState('')
+  const [view, setView] = usePageState<View>('specification:view', 'equipment')
+  const [query, setQuery] = usePageState('specification:search', '')
   const specifications = useMemo(() => {
     const equipmentById = new Map((data.Equipment_Master ?? []).map((row) => [value(row, 'Equipment ID'), row]))
     const bearingById = new Map((data.Bearing_Master ?? []).map((row) => [value(row, 'Bearing ID'), row]))
@@ -22,7 +23,7 @@ export function BearingSpecificationPage() {
       return { mapping, equipment, bearing }
     }).filter(({ mapping, equipment, bearing }) =>
       [mapping, equipment, bearing].some((row) =>
-        row && Object.values(row).some((cell) => String(cell ?? '').toLowerCase().includes(query.toLowerCase())),
+        row && Object.values(row).some((cell) => String(cell ?? '').toLowerCase().includes(query.trim().toLowerCase())),
       ),
     )
   }, [data.Bearing_Mapping, data.Equipment_Master, data.Bearing_Master, query])
@@ -43,8 +44,9 @@ export function BearingSpecificationPage() {
       {view === 'equipment' && <section className="panel table-panel">
         <div className="table-toolbar">
           <div><h2>Equipment bearing specifications</h2><p>{specifications.length} of {(data.Bearing_Mapping ?? []).length} equipment-position links</p></div>
-          <div className="table-tools"><label className="search-field"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search equipment or bearing..." /></label></div>
+          <div className="table-tools"><SearchField value={query} onChange={setQuery} placeholder="Search equipment or bearing..." /></div>
         </div>
+        <SearchNotice query={query} found={specifications.length} total={(data.Bearing_Mapping ?? []).length} noun="links" onClear={() => setQuery('')} />
         <div className="table-scroll"><table className="data-table register-table">
           <thead><tr><th>EQUIPMENT ID</th><th>EQUIPMENT</th><th>TYPE</th><th>POSITION</th><th>BEARING CODE</th><th>BRAND</th><th>BEARING TYPE</th><th>BORE / OD / WIDTH</th><th>CLEARANCE</th><th>IDENTIFICATION</th><th>VERIFICATION</th></tr></thead>
           <tbody>{specifications.map(({ mapping, equipment, bearing }) => <tr key={value(mapping, 'Mapping ID')}>

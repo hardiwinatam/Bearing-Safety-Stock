@@ -1,13 +1,15 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  AlertTriangle, ArrowRight, BellRing, Boxes, CircleDot, PackageCheck, Search, ShieldAlert,
+  AlertTriangle, ArrowRight, BellRing, Boxes, CircleDot, PackageCheck, ShieldAlert,
 } from 'lucide-react'
 import {
   Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
 import { useWorkspace } from '../context/useWorkspace'
 import { isInductionMotor } from '../lib/equipment'
+import { SearchField } from './SearchField'
+import { usePageState } from '../lib/usePageState'
 import { calculateSafetyStock, getBearingPurchaseAlerts } from '../lib/safetyStock'
 import type { SafetyStockResult } from '../lib/safetyStock'
 
@@ -24,8 +26,8 @@ function formatQuantity(value: number | null): string {
 
 export function Dashboard() {
   const { data } = useWorkspace()
-  const [alertFilter, setAlertFilter] = useState<AlertFilter>('all')
-  const [search, setSearch] = useState('')
+  const [alertFilter, setAlertFilter] = usePageState<AlertFilter>('dashboard:alerts', 'all')
+  const [search, setSearch] = usePageState('dashboard:search', '')
   const results = useMemo(() => calculateSafetyStock(data, '95%'), [data])
   const purchaseAlerts = useMemo(() => getBearingPurchaseAlerts(results), [results])
   const stockoutCount = purchaseAlerts.filter((item) => item.alertStatus === 'stockout').length
@@ -132,7 +134,7 @@ export function Dashboard() {
                 onClick={() => setAlertFilter(tab.id)}
               >{tab.label}<b>{tab.count}</b></button>)}
             </div>
-            <label className="stock-search"><Search size={14} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari kode bearing" aria-label="Cari kode bearing" /></label>
+            <SearchField className="stock-search" iconSize={14} value={search} onChange={setSearch} placeholder="Cari kode bearing" />
           </div>
           <div className="table-scroll">
             <table className="data-table stock-alert-table">

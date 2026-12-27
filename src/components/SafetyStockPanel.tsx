@@ -1,6 +1,8 @@
 import { Fragment, useMemo, useState } from 'react'
-import { Calculator, ChevronDown, ChevronRight, Info, RotateCcw, Search, ShieldCheck } from 'lucide-react'
+import { Calculator, ChevronDown, ChevronRight, Info, RotateCcw, ShieldCheck } from 'lucide-react'
 import { useWorkspace } from '../context/useWorkspace'
+import { SearchField } from './SearchField'
+import { usePageState } from '../lib/usePageState'
 import { calculateSafetyStock, serviceFactors } from '../lib/safetyStock'
 import { isInductionMotor } from '../lib/equipment'
 import type { DataRow } from '../types'
@@ -25,10 +27,10 @@ export function SafetyStockPanel() {
   const [serviceLevel, setServiceLevel] = useState<keyof typeof serviceFactors>('95%')
   const [expandedBearingId, setExpandedBearingId] = useState('')
   const [expandedEquipmentId, setExpandedEquipmentId] = useState('')
-  const [search, setSearch] = useState('')
-  const [stockFilter, setStockFilter] = useState('all')
-  const [areaFilter, setAreaFilter] = useState('all')
-  const [demandFilter, setDemandFilter] = useState('all')
+  const [search, setSearch] = usePageState('safety:search', '')
+  const [stockFilter, setStockFilter] = usePageState('safety:stock', 'all')
+  const [savedArea, setAreaFilter] = usePageState('safety:area', 'all')
+  const [demandFilter, setDemandFilter] = usePageState('safety:demand', 'all')
   const calculations = useMemo(() => calculateSafetyStock(data, serviceLevel), [data, serviceLevel])
   const equipmentUsesByBearing = useMemo(() => {
     const equipmentById = new Map((data.Equipment_Master ?? [])
@@ -94,6 +96,8 @@ export function SafetyStockPanel() {
       uses.map((use) => String(use.equipment['Location / Plant Area'] ?? '').trim()).filter(Boolean),
     ),
   )].sort((left, right) => left.localeCompare(right)), [equipmentUsesByBearing])
+  // The remembered area may be gone after an import.
+  const areaFilter = areas.includes(savedArea) ? savedArea : 'all'
   const sortedCalculations = [...calculations].sort((left, right) =>
     (right.netProcurement ?? -1) - (left.netProcurement ?? -1)
       || left.bearingCode.localeCompare(right.bearingCode),
@@ -164,19 +168,19 @@ export function SafetyStockPanel() {
       </div>
       <div className="safety-formula"><Calculator size={16} /><span><strong>Model buffer:</strong> ceil(Z × sample standard deviation of annual overhaul demand across tracked years). <strong>Recommended buffer:</strong> the higher of the model and Bearing Stock safety stock. <strong>Stock target:</strong> buffer + mapped Daily and shutdown-confirmed overhaul demand in the planning window. Overdue overhauls stay in the target until they are completed or cancelled; those planned before last year are listed separately for checking. Exact dates use a rolling 12-month window; year-only schedules use their current/next calendar year without an assumed date. SDM without a planned shutdown stays conditional. Supplier lead time is not in the source workbook, so the annual buffer is not represented as a lead-time reorder point.</span></div>
       <div className="safety-filter-bar">
-        <label className="safety-search"><Search size={14} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Kode bearing, tag motor, nama, atau ID" aria-label="Cari kode bearing atau motor" /></label>
-        <label><span>Kondisi stok</span><select value={stockFilter} onChange={(event) => setStockFilter(event.target.value)}>
+        <SearchField className="safety-search" iconSize={14} value={search} onChange={setSearch} placeholder="Kode bearing, tag motor, nama, atau ID" label="Cari kode bearing atau motor" />
+        <label><span>Kondisi stok</span><select className={stockFilter === 'all' ? '' : 'is-filtering'} value={stockFilter} onChange={(event) => setStockFilter(event.target.value)}>
           <option value="all">Semua kondisi</option>
           <option value="purchase">Perlu pembelian</option>
           <option value="stockout">Stok kosong / negatif</option>
           <option value="healthy">Sesuai target</option>
           <option value="review">Perlu review data</option>
         </select></label>
-        <label><span>Area motor</span><select value={areaFilter} onChange={(event) => setAreaFilter(event.target.value)}>
+        <label><span>Area motor</span><select className={areaFilter === 'all' ? '' : 'is-filtering'} value={areaFilter} onChange={(event) => setAreaFilter(event.target.value)}>
           <option value="all">Semua area</option>
           {areas.map((area) => <option key={area} value={area}>{area}</option>)}
         </select></label>
-        <label><span>Demand</span><select value={demandFilter} onChange={(event) => setDemandFilter(event.target.value)}>
+        <label><span>Demand</span><select className={demandFilter === 'all' ? '' : 'is-filtering'} value={demandFilter} onChange={(event) => setDemandFilter(event.target.value)}>
           <option value="all">Semua demand</option>
           <option value="daily">Daily</option>
           <option value="sdm">SDM</option>
@@ -185,7 +189,7 @@ export function SafetyStockPanel() {
         <div className="safety-filter-result" aria-live="polite"><strong>{filteredCalculations.length} / {calculations.length} kode</strong><small>Ringkasan dan tabel mengikuti filter</small></div>
         <button
           type="button"
-          className="safety-filter-reset"
+          className={`safety-filter-reset ${search || stockFilter !== 'all' || areaFilter !== 'all' || demandFilter !== 'all' ? 'is-filtering' : ''}`}
           disabled={!search && stockFilter === 'all' && areaFilter === 'all' && demandFilter === 'all'}
           onClick={() => {
             setSearch('')

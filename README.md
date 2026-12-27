@@ -82,6 +82,8 @@ Forms pick bearings, spare motors and equipment by name in a search field (`src/
 
 **Maintenance history** and **Stock transactions** show the newest record first. Only the five latest imported records are on the page, with everything added in the app; the others are left out (`src/lib/recentRows.ts`) but stay in the data and the Excel export, because safety stock counts them.
 
+Each page remembers its search and filters while the browser tab is open (`src/lib/usePageState.ts`), with a notice and a clear button while a search is on.
+
 **Clock history** lists every change made on the device with its date, time and the technician's initials (`src/lib/changeLog.ts`; the last 1,000 are kept in the browser and stay after an undo, a lock or loading newer data). New stock transactions and maintenance records also get a `Recorded At` time, which goes along in the Excel export; older records have none.
 
 **Undo completion** opens a completed work order again: its history is removed, its schedule is restored (the earlier values are kept in the `Before Completion` column) and its spare motor returns to stock. Its bearings stay out, as for every open order. The **Undo** button at the top turns back the last 20 changes on the device, newest first, also after the page is closed. An Excel import and loading newer team data start a new list.

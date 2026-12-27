@@ -456,3 +456,8 @@ a { color: inherit; text-decoration: none; }
   .data-table.clock-table td { border: 0; padding: 0; }
   .data-table.clock-table .clock-change, .data-table.clock-table .empty-table { flex: 1 0 100%; min-width: 0; white-space: normal; color: #31475e; font-size: 10px; }
 }
+.search-clear { display: inline-flex; flex: 0 0 auto; padding: 3px; border: 0; border-radius: 4px; background: transparent; color: #5d7388; cursor: pointer; }
+.search-clear:hover { background: #dbe8f6; color: #1e344a; }
+.search-field.is-searching, .stock-search.is-searching, .safety-search.is-searching, .safety-filter-bar select.is-filtering, .safety-filter-reset.is-filtering { border-color: #80a9d0; background: #f2f8ff; }
+.search-notice { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px; border-top: 1px solid #d9e8f8; background: #f2f8ff; color: #40566c; font-size: 10px; }
+.search-notice .link-button { flex: 0 0 auto; }

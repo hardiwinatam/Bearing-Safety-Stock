@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react'
-import { Search } from 'lucide-react'
 import { useWorkspace } from '../context/useWorkspace'
+import { usePageState } from '../lib/usePageState'
+import { SearchField, SearchNotice } from './SearchField'
 import { cleanInitials, readInitials, rememberInitials } from '../lib/workOrderId'
 
 const pageSize = 100
 
 export function ClockHistory() {
   const { log } = useWorkspace()
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = usePageState('clock:search', '')
   const [limit, setLimit] = useState(pageSize)
   const [initials, setInitials] = useState(readInitials)
   const entries = useMemo(() => [...log].reverse().map((entry) => {
@@ -35,9 +36,10 @@ export function ClockHistory() {
               setInitials(next)
               rememberInitials(next)
             }} /></label>
-            <label className="search-field"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search changes..." /></label>
+            <SearchField value={query} onChange={setQuery} placeholder="Search changes..." />
           </div>
         </div>
+        <SearchNotice query={query} found={found.length} total={entries.length} noun="changes" onClear={() => setQuery('')} />
         <div className="table-scroll"><table className="data-table clock-table">
           <thead><tr><th>Date</th><th>Time</th><th>By</th><th>Change</th></tr></thead>
           <tbody>

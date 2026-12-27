@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { ArrowDownToLine, ArrowLeftRight, Check, Download, FileSpreadsheet, PackageMinus, Plus, Search, Trash2, Undo2, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeftRight, Check, Download, FileSpreadsheet, PackageMinus, Plus, Trash2, Undo2, X } from 'lucide-react'
 import { useWorkspace } from '../context/useWorkspace'
 import { columnsBySheet, idColumnBySheet } from '../data/sheets'
 import { formatBearingList, isOverhaul, parseBearingList, type BearingListItem } from '../lib/bearingList'
@@ -12,6 +12,8 @@ import { newRecordId } from '../lib/recordId'
 import { reconcileStockTransaction } from '../lib/inventory'
 import { availableCompatibleSpareMotors, completeWorkOrder, getWorkOrderBearingDemand, missingForOrder, orderBearings, syncOrderStock, undoWorkOrderCompletion } from '../lib/workOrders'
 import { cleanInitials, nextWorkOrderId, readInitials, rememberInitials } from '../lib/workOrderId'
+import { SearchField, SearchNotice } from './SearchField'
+import { usePageState } from '../lib/usePageState'
 import { BearingListEditor } from './BearingListEditor'
 import { describeEdit, describeRecord, recordedAt } from '../lib/changeLog'
 import { newestFirst, olderImportedRows, recentPages } from '../lib/recentRows'
@@ -104,6 +106,13 @@ function bearingListText(order: DataRow, codes: Map<string, string>): string {
   return quantityText(items, codes) || 'No bearings'
 }
 
+function matchesSearch(row: DataRow, query: string, itemNames: Record<string, Map<string, string>>): boolean {
+  const wanted = query.trim().toLowerCase()
+  return Object.entries(row).some(([column, cell]) =>
+    String(cell ?? '').toLowerCase().includes(wanted)
+    || itemNames[column]?.get(String(cell ?? ''))?.toLowerCase().includes(wanted))
+}
+
 function makeRecord(columns: string[], idColumn: string, id: string): DataRow {
   const todayColumns = ['Transaction Date', 'Last Updated']
   return Object.fromEntries(columns.map((column) => {
@@ -122,7 +131,6 @@ function makeRecord(columns: string[], idColumn: string, id: string): DataRow {
 
 export function ModulePage({ definition, reports = false, embedded = false }: ModulePageProps) {
   const { data, setSheetRows, setSheetsRows, markExported, dirty, persistenceError } = useWorkspace()
-  const [query, setQuery] = useState('')
   const [editing, setEditing] = useState<DataRow | null>(null)
   const [form, setForm] = useState<DataRow>({})
   const [initials, setInitials] = useState(readInitials)
@@ -132,13 +140,19 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
   const [completionRemarks, setCompletionRemarks] = useState('')
   const [completionSpareMotorId, setCompletionSpareMotorId] = useState('')
   const [completionSpareMotorQuantity, setCompletionSpareMotorQuantity] = useState(1)
-  const [showSourceRegister, setShowSourceRegister] = useState(false)
-  const [targetEquipment, setTargetEquipment] = useState('All equipment')
-  const [showOlder, setShowOlder] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const sheetName = reports ? 'Equipment_Master' : definition.name
+  const pageName = reports ? 'reports' : sheetName
+  const [query, setQuery] = usePageState(`${pageName}:search`, '')
+  const [showSourceRegister, setShowSourceRegister] = usePageState(`${pageName}:source`, false)
+  const [savedTarget, setTargetEquipment] = usePageState(`${pageName}:target`, 'All equipment')
+  const [showOlder, setShowOlder] = usePageState(`${pageName}:older`, false)
   const rows = data[sheetName] ?? emptyRows
+  // The remembered motor may have been deleted since.
+  const targetEquipment = (data.Equipment_Master ?? []).some((equipment) => String(equipment['Equipment ID']) === savedTarget)
+    ? savedTarget
+    : 'All equipment'
   const columns = columnsBySheet[sheetName as keyof typeof columnsBySheet] ?? []
   const idColumn = idColumnBySheet[sheetName as keyof typeof idColumnBySheet]
   // Only the app reads this column, when a completion is undone.
@@ -161,12 +175,10 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
     ...(sheetName === 'Spare_Motor' ? {} : { 'Spare Motor ID': new Map((data.Spare_Motor ?? []).map((row) => [String(row['Spare Motor ID'] ?? ''), spareName(row)])) }),
     ...(sheetName === 'Equipment_Master' ? {} : { 'Equipment ID': new Map((data.Equipment_Master ?? []).map((row) => [String(row['Equipment ID'] ?? ''), String(row['Equipment Tag'] || row['Equipment ID'] || '')])) }),
   }), [data.Bearing_Master, data.Spare_Motor, data.Equipment_Master, sheetName])
-  const visibleRows = useMemo(() => {
-    const wanted = query.toLowerCase()
-    return pageRows.filter((row) => Object.entries(row).some(([column, cell]) =>
-      String(cell ?? '').toLowerCase().includes(wanted)
-      || itemNames[column]?.get(String(cell ?? ''))?.toLowerCase().includes(wanted)))
-  }, [pageRows, query, itemNames])
+  const visibleRows = useMemo(
+    () => pageRows.filter((row) => matchesSearch(row, query, itemNames)),
+    [pageRows, query, itemNames],
+  )
   const pageTitle = reports ? 'Reports & exports' : definition.label
   const pageDescription = reports
     ? 'Export a complete Excel workbook or download the current dataset as a CSV report.'
@@ -443,6 +455,8 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
     } else {
       setSheetRows(sheetName, nextRows, changeLabel)
     }
+    // A search that is still on must not hide the record that was just saved.
+    if (!matchesSearch(record, query, itemNames)) setQuery('')
     setEditing(null)
     setForm({})
     setSuccess(`${editing ? 'Record updated.' : 'Record added.'}${orderStock ? ` ${stockMessage(record, orderStock.short)}` : ''}`)
@@ -579,7 +593,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
         <div className="heading-actions">
           {reports ? <><button className="button button-muted" onClick={exportCsv}><Download size={16} /> Export equipment CSV</button><button className="button button-primary" onClick={exportFullWorkbook}><FileSpreadsheet size={16} /> Export full workbook</button></>
             : sheetName === 'Safety_Stock_Analysis'
-              ? <button className="button button-muted" onClick={() => setShowSourceRegister((visible) => !visible)}>{showSourceRegister ? 'Hide' : 'Show'} source values & advanced inputs ({rows.length})</button>
+              ? <button className="button button-muted" onClick={() => setShowSourceRegister(!showSourceRegister)}>{showSourceRegister ? 'Hide' : 'Show'} source values & advanced inputs ({rows.length})</button>
               : <button className="button button-primary" onClick={openCreate}><Plus size={16} /> {sheetName === 'Work_Orders' ? 'Add work order' : 'Add record'}</button>}
         </div>
       </div>}
@@ -612,8 +626,9 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
       {(sheetName !== 'Safety_Stock_Analysis' || showSourceRegister) && <section className="panel table-panel">
         <div className="table-toolbar">
           <div><h2>{reports ? 'Equipment report preview' : `${definition.label} register`}</h2><p>{visibleRows.length} of {pageRows.length} records {dirty && <span className="dirty-inline">· Not exported yet</span>}</p></div>
-          <div className="table-tools"><label className="search-field"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search records..." /></label>{(embedded || sheetName === 'Safety_Stock_Analysis') && !reports && <button className="button button-primary button-small" onClick={openCreate}><Plus size={15} /> Add record</button>}{!reports && <button className="button button-muted button-small" onClick={exportCsv}><ArrowDownToLine size={15} /> CSV</button>}{!reports && <button className="button button-muted button-small" onClick={exportXlsx}><FileSpreadsheet size={15} /> Excel</button>}</div>
+          <div className="table-tools"><SearchField value={query} onChange={setQuery} placeholder="Search records..." />{(embedded || sheetName === 'Safety_Stock_Analysis') && !reports && <button className="button button-primary button-small" onClick={openCreate}><Plus size={15} /> Add record</button>}{!reports && <button className="button button-muted button-small" onClick={exportCsv}><ArrowDownToLine size={15} /> CSV</button>}{!reports && <button className="button button-muted button-small" onClick={exportXlsx}><FileSpreadsheet size={15} /> Excel</button>}</div>
         </div>
+        <SearchNotice query={query} found={visibleRows.length} total={pageRows.length} noun="records" onClear={() => setQuery('')} />
         <div className="table-scroll"><table className="data-table register-table"><thead><tr>{shownColumns.map((column) => <th key={column}>{itemNames[column] ? itemLabels[column] : column}</th>)}{!reports && <th className="actions-heading">ACTIONS</th>}</tr></thead>
           <tbody>{visibleRows.map((row, index) => <tr key={String(row[idColumn] ?? index)}>{shownColumns.map((column) => {
             const value = sheetName === 'Work_Orders' && column === 'Bearing List'
@@ -627,7 +642,7 @@ export function ModulePage({ definition, reports = false, embedded = false }: Mo
           })}{!reports && <td className="row-actions">{sheetName === 'Work_Orders' && missingForOrder(data, row).length > 0 && <button className="complete-action" onClick={() => takeFromStock(row)}><PackageMinus size={12} /> Take from stock</button>}{sheetName === 'Work_Orders' && isOpenOrder(row) && <button className="complete-action" onClick={() => openCompleteWorkOrder(row)}><Check size={12} /> Complete</button>}{sheetName === 'Work_Orders' && String(row['Maintenance Status'] ?? '').toLowerCase() === 'completed' && <button className="complete-action" onClick={() => undoCompletion(row)}><Undo2 size={12} /> Undo completion</button>}<button onClick={() => openEdit(row)}>Edit</button><button className="delete-action" onClick={() => remove(row)} aria-label={`Delete ${String(row[idColumn] ?? 'record')}`} title="Delete"><Trash2 size={14} /></button></td>}</tr>)}
           {visibleRows.length === 0 && <tr><td className="empty-table" colSpan={columns.length + (reports ? 0 : 1)}>{query ? 'No matching records found.' : 'No records yet. Add a record or import your workbook.'}</td></tr>}</tbody>
         </table></div>
-        <div className="table-footer"><span>Showing <strong>{visibleRows.length}</strong> records</span>{olderRows.size > 0 && <span>{olderRows.size.toLocaleString('en-US')} {recentPages[sheetName].olderLabel} {showOlder ? 'are shown' : `are kept for ${recentPages[sheetName].keptFor}`} <button className="link-button" onClick={() => setShowOlder((shown) => !shown)}>{showOlder ? 'Hide' : 'Show'}</button></span>}<span>Changes are saved on this device</span></div>
+        <div className="table-footer"><span>Showing <strong>{visibleRows.length}</strong> records</span>{olderRows.size > 0 && <span>{olderRows.size.toLocaleString('en-US')} {recentPages[sheetName].olderLabel} {showOlder ? 'are shown' : `are kept for ${recentPages[sheetName].keptFor}`} <button className="link-button" onClick={() => setShowOlder(!showOlder)}>{showOlder ? 'Hide' : 'Show'}</button></span>}<span>Changes are saved on this device</span></div>
       </section>}
       {!reports && <div className="module-rule"><ArrowLeftRight size={16} /><span>{sheetName === 'Work_Orders' ? 'The bearings of a work order leave stock as soon as you save it, each with a Stock Out record. Change the list with Edit and the stock follows. Cancel or delete the order to put them back. When the work is finished, choose Complete to add it to the maintenance history; the bearings are not taken again.' : sheetName === 'Overhaul_Schedule' ? 'Daily overhauls follow their year/date schedule. SDM demand stays conditional until a plant shutdown is planned; enter a year (YYYY) or exact date in Planned Shutdown.' : sheetName === 'Bearing_Mapping' ? 'Identified bearing links contribute to forecasts even while verification is pending; verify them before procurement.' : sheetName === 'Stock_Transactions' ? 'Transactions can move Bearing or Spare Motor stock in/out. Stock In is taken off the open order quantity first; use a Stock Adjustment for returned stock. Stock availability is checked before saving; signed adjustments require an Authorized By entry.' : sheetName === 'Spare_Compatibility' ? 'Spare recommendations require an approved compatibility assessment across electrical and mechanical factors.' : 'Changes stay on this device until you export the workbook.'}</span></div>}
       {editing !== null || (form && Object.keys(form).length > 0) ? (Object.keys(form).length > 0 && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setForm({}); setEditing(null) } }}>
