@@ -84,7 +84,7 @@ Forms pick bearings, spare motors and equipment by name in a search field (`src/
 
 Each page remembers its search and filters while the browser tab is open (`src/lib/usePageState.ts`), with a notice and a clear button while a search is on.
 
-**Accounts**: people sign in with the team password, a dot and their ID, such as `password.bdw` (`src/lib/accounts.ts`; add a colleague there). The password alone also works; that person types their initials instead. Everyone uses the same team password, so the account says who did something but does not protect anything. The account menu at the top right switches to someone else, and locking the device forgets the account.
+**Accounts**: people sign in with the team password, a dot and their ID, such as `password.bdw` (`src/lib/accounts.ts`; add a colleague there). `hiddenPages` leaves pages out for one account: BDW has no Overhaul forecast, while its schedules still count in safety stock. The password alone also works; that person types their initials instead. Everyone uses the same team password, so the account says who did something but does not protect anything. The account menu at the top right switches to someone else, and locking the device forgets the account.
 
 **Clock history** lists every change made on the device with its date, time and the account ID (`src/lib/changeLog.ts`; the last 1,000 are kept in the browser and stay after an undo, a lock or loading newer data). New stock transactions and maintenance records also get a `Recorded At` time and a `Recorded By` ID (work orders only the ID), which go along in the Excel export; older records have none.
 

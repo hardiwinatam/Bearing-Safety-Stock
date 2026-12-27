@@ -5,6 +5,7 @@ import { WorkspaceProvider } from './context/WorkspaceContext'
 import { useWorkspace } from './context/useWorkspace'
 import { UnlockGate } from './components/UnlockGate'
 import { sheetDefinitions } from './data/sheets'
+import { canOpenPage } from './lib/accounts'
 
 const Dashboard = lazy(() => import('./components/Dashboard').then((module) => ({ default: module.Dashboard })))
 const ModulePage = lazy(() => import('./components/ModulePage').then((module) => ({ default: module.ModulePage })))
@@ -12,7 +13,7 @@ const ClockHistory = lazy(() => import('./components/ClockHistory').then((module
 const BearingSpecificationPage = lazy(() => import('./components/BearingSpecificationPage').then((module) => ({ default: module.BearingSpecificationPage })))
 
 function WorkspaceApp() {
-  const { access } = useWorkspace()
+  const { access, account } = useWorkspace()
 
   if (access !== 'open') {
     return <UnlockGate />
@@ -23,7 +24,7 @@ function WorkspaceApp() {
       <Routes>
         <Route element={<AppShell />}>
           <Route index element={<Dashboard />} />
-          {sheetDefinitions.map((sheet) => (
+          {sheetDefinitions.filter((sheet) => canOpenPage(account, sheet.path)).map((sheet) => (
             <Route
               key={sheet.name}
               path={sheet.path}

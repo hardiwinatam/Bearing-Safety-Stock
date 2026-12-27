@@ -9,6 +9,8 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import { sheetDefinitions } from '../data/sheets'
 import { useWorkspace } from '../context/useWorkspace'
+import { canOpenPage } from '../lib/accounts'
+import type { SheetDefinition } from '../types'
 import { AccountMenu } from './AccountMenu'
 import { calculateSafetyStock, getBearingPurchaseAlerts } from '../lib/safetyStock'
 
@@ -35,7 +37,7 @@ function publishedOn(version: string): string {
 export function AppShell() {
   const {
     data, dirty, sourceName, persistenceError, replaceWorkbook, markExported,
-    builtInVersion, newerVersion, loadNewest, lock, edited, undo, undoLabel,
+    builtInVersion, newerVersion, loadNewest, lock, edited, undo, undoLabel, account,
   } = useWorkspace()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [notice, setNotice] = useState('')
@@ -52,9 +54,9 @@ export function AppShell() {
     ),
   [data])
   const activeDefinition = sheetDefinitions.find((definition) => location.pathname === `/${definition.path}`)
-  const masterData = sheetDefinitions.filter((definition) => definition.section === 'master')
-  const operations = sheetDefinitions.filter((definition) => definition.section === 'operations')
-  const analysis = sheetDefinitions.filter((definition) => definition.section === 'analysis')
+  const pagesIn = (section: SheetDefinition['section']) =>
+    sheetDefinitions.filter((definition) => definition.section === section && canOpenPage(account, definition.path))
+  const [equipmentPage, ...masterPages] = pagesIn('master')
 
   async function importFiles(fileList?: FileList | null) {
     const files = Array.from(fileList ?? [])
@@ -132,6 +134,11 @@ export function AppShell() {
     }
   }
 
+  const menuLink = (to: string, label: string, Icon: LucideIcon) => <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={() => setMobileOpen(false)}>
+    <Icon size={17} /> <span>{label}</span>
+  </NavLink>
+  const pageLink = (definition: SheetDefinition) => menuLink(`/${definition.path}`, definition.label, iconMap[definition.icon] ?? Settings)
+
   const nav = (
     <>
       <div className="brand">
@@ -139,45 +146,19 @@ export function AppShell() {
         <div><strong>MCCI</strong><span>BEARING MANAGEMENT</span></div>
       </div>
       <div className="sidebar-label">WORKSPACE</div>
-      <NavLink to="/" end className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={() => setMobileOpen(false)}>
-        <LayoutDashboard size={17} /> <span>Dashboard</span>
-      </NavLink>
+      {menuLink('/', 'Dashboard', LayoutDashboard)}
       <div className="sidebar-label section-label">MASTER DATA</div>
-      {masterData.filter((definition) => definition.name === 'Equipment_Master').map((definition) => {
-        const Icon = iconMap[definition.icon] ?? Settings
-        return <NavLink key={definition.name} to={`/${definition.path}`} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={() => setMobileOpen(false)}>
-          <Icon size={17} /> <span>{definition.label}</span>
-        </NavLink>
-      })}
-      <NavLink to="/bearing-specification" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={() => setMobileOpen(false)}>
-        <CircleDot size={17} /> <span>Bearing Specification</span>
-      </NavLink>
-      {masterData.filter((definition) => definition.name !== 'Equipment_Master').map((definition) => {
-        const Icon = iconMap[definition.icon] ?? Settings
-        return <NavLink key={definition.name} to={`/${definition.path}`} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={() => setMobileOpen(false)}>
-          <Icon size={17} /> <span>{definition.label}</span>
-        </NavLink>
-      })}
+      {pageLink(equipmentPage)}
+      {menuLink('/bearing-specification', 'Bearing Specification', CircleDot)}
+      {masterPages.map(pageLink)}
       <div className="sidebar-label section-label">OPERATIONS</div>
-      {operations.map((definition) => {
-        const Icon = iconMap[definition.icon] ?? Settings
-        return <NavLink key={definition.name} to={`/${definition.path}`} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={() => setMobileOpen(false)}>
-          <Icon size={17} /> <span>{definition.label}</span>
-        </NavLink>
-      })}
-      <NavLink to="/clock-history" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={() => setMobileOpen(false)}>
-        <Clock size={17} /> <span>Clock history</span>
-      </NavLink>
+      {pagesIn('operations').map(pageLink)}
+      {menuLink('/clock-history', 'Clock history', Clock)}
+      <div className="sidebar-label section-label">WAREHOUSE</div>
+      {pagesIn('warehouse').map(pageLink)}
       <div className="sidebar-label section-label">ANALYSIS</div>
-      {analysis.map((definition) => {
-        const Icon = iconMap[definition.icon] ?? Settings
-        return <NavLink key={definition.name} to={`/${definition.path}`} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={() => setMobileOpen(false)}>
-          <Icon size={17} /> <span>{definition.label}</span>
-        </NavLink>
-      })}
-      <NavLink to="/reports" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={() => setMobileOpen(false)}>
-        <FileSpreadsheet size={17} /> <span>Reports</span>
-      </NavLink>
+      {pagesIn('analysis').map(pageLink)}
+      {menuLink('/reports', 'Reports', FileSpreadsheet)}
       <div className="sidebar-footer">
         <div className="privacy-badge"><ShieldCheck size={16} /><span>{builtInVersion ? 'Password-locked data' : 'Data on this device only'}</span></div>
         <div className="sidebar-version">MCCI Electrical Section <span>v1.0 · Company workbook required</span></div>

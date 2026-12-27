@@ -25,15 +25,16 @@ export const optionalColumnsBySheet: Partial<Record<SheetName, string[]>> = {
   Spare_Motor: ['Quantity', 'Area', 'Source Status', 'Remarks'],
 }
 
+/** The pages with their menu group. The side menu shows them in this order. */
 export const sheetDefinitions: SheetDefinition[] = [
   { name: 'Equipment_Master', path: 'equipment', label: 'Equipment Database', description: 'Equipment identity, technical specifications, and operating context', icon: 'factory', columns: columnsBySheet.Equipment_Master, section: 'master' },
   { name: 'Identification_Log', path: 'identification', label: 'Identification tracker', description: 'Unidentified bearing positions and verification', icon: 'scan-search', columns: columnsBySheet.Identification_Log, section: 'master' },
-  { name: 'Inventory', path: 'inventory', label: 'Inventory', description: 'On-hand stock, reservations and reorder levels', icon: 'boxes', columns: columnsBySheet.Inventory, section: 'operations' },
+  { name: 'Overhaul_Schedule', path: 'overhaul', label: 'Overhaul forecast', description: 'Equipment-specific overhaul planning', icon: 'calendar-clock', columns: columnsBySheet.Overhaul_Schedule, section: 'master' },
+  { name: 'Work_Orders', path: 'work-orders', label: 'Work orders', description: 'Planned and unplanned maintenance demand', icon: 'clipboard-list', columns: columnsBySheet.Work_Orders, section: 'operations' },
   { name: 'Stock_Transactions', path: 'transactions', label: 'Stock transactions', description: 'Auditable stock movement history', icon: 'arrow-left-right', columns: columnsBySheet.Stock_Transactions, section: 'operations' },
   { name: 'Maintenance_History', path: 'history', label: 'Maintenance history', description: 'Completed maintenance and bearing replacement history', icon: 'history', columns: columnsBySheet.Maintenance_History, section: 'operations' },
-  { name: 'Overhaul_Schedule', path: 'overhaul', label: 'Overhaul forecast', description: 'Equipment-specific overhaul planning', icon: 'calendar-clock', columns: columnsBySheet.Overhaul_Schedule, section: 'operations' },
-  { name: 'Work_Orders', path: 'work-orders', label: 'Work orders', description: 'Planned and unplanned maintenance demand', icon: 'clipboard-list', columns: columnsBySheet.Work_Orders, section: 'operations' },
-  { name: 'Spare_Motor', path: 'spares', label: 'Spare motors', description: 'Electrical Section spare motor register', icon: 'box', columns: columnsBySheet.Spare_Motor, section: 'operations' },
+  { name: 'Inventory', path: 'inventory', label: 'Inventory', description: 'On-hand stock, reservations and reorder levels', icon: 'boxes', columns: columnsBySheet.Inventory, section: 'warehouse' },
+  { name: 'Spare_Motor', path: 'spares', label: 'Spare motors', description: 'Electrical Section spare motor register', icon: 'box', columns: columnsBySheet.Spare_Motor, section: 'warehouse' },
   { name: 'Spare_Compatibility', path: 'compatibility', label: 'Compatibility', description: 'Approved spare motor compatibility assessments', icon: 'cable', columns: columnsBySheet.Spare_Compatibility, section: 'analysis' },
   { name: 'Safety_Stock_Analysis', path: 'safety-stock', label: 'Safety stock', description: 'Demand analysis and procurement recommendations', icon: 'chart-no-axes-combined', columns: columnsBySheet.Safety_Stock_Analysis, section: 'analysis' },
 ]

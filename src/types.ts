@@ -26,6 +26,6 @@ export interface SheetDefinition {
   description: string
   icon: string
   columns: string[]
-  section: 'master' | 'operations' | 'analysis'
+  section: 'master' | 'operations' | 'warehouse' | 'analysis'
 }
 

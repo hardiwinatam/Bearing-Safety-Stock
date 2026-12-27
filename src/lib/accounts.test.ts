@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { splitSignIn } from './accounts'
+import { canOpenPage, splitSignIn } from './accounts'
+
+it('leaves the overhaul forecast out for BDW only', () => {
+  expect(['BDW', 'AZZ', ''].map((id) => canOpenPage(id, 'overhaul'))).toEqual([false, true, true])
+  expect(canOpenPage('BDW', 'inventory')).toBe(true)
+})
 
 describe('sign-in', () => {
   it('reads the account after the last dot, whatever the capital letters', () => {

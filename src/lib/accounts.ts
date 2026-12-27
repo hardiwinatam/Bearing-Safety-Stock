@@ -2,11 +2,13 @@ export interface Account {
   /** Used in work order numbers and in every record of who did something. Two to four capital letters. */
   id: string
   name: string
+  /** Paths of pages that this person does not get. */
+  hiddenPages?: string[]
 }
 
 /** People with an account. Add a line here for a new colleague. */
 export const accounts: Account[] = [
-  { id: 'BDW', name: 'Baidowi' },
+  { id: 'BDW', name: 'Baidowi', hiddenPages: ['overhaul'] },
   { id: 'AZZ', name: 'M. Lutfi Aziz' },
 ]
 
@@ -15,6 +17,11 @@ export const accountStorageKey = 'mcci-bearing-management-account-v1'
 /** The name that belongs to an ID, or an empty string for someone who is not on the list. */
 export function accountName(id: string): string {
   return accounts.find((account) => account.id === id)?.name ?? ''
+}
+
+/** False for a page that the account does not get. Someone without an account gets every page. */
+export function canOpenPage(id: string, path: string): boolean {
+  return !accounts.find((account) => account.id === id)?.hiddenPages?.includes(path)
 }
 
 /**
