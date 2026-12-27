@@ -72,7 +72,7 @@ Angka berikut berasal dari workbook yang saat ini tersedia saat sesi handoff dan
 
 - Dashboard dipusatkan pada kondisi stok bearing, bukan statistik equipment.
 - KPI: jumlah kode stok, bearing perlu tindakan pembelian, stok nol/negatif, demand Daily, SDM kondisional, dan demand perlu review grade.
-- Daftar alert dapat difilter (semua/stok kosong/perlu beli) dan dicari dengan kode bearing.
+- Daftar alert dapat difilter (semua/stok kosong/perlu beli) dan dicari dengan kode bearing. Tabel menampilkan 8 baris; sisanya digulir di dalam tabel.
 - Grafik membandingkan net stock dengan stock target.
 - Ikon lonceng global membuka notifikasi bearing dengan prioritas dan kuantitas kekurangan.
 - Ringkasan equipment dipertahankan sebagai konteks sekunder.

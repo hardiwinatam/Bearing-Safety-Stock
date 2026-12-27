@@ -27,6 +27,9 @@ function formatQuantity(value: number | null): string {
   return value === null ? 'Review' : String(value)
 }
 
+/** Rows visible before scrolling; .stock-alert-scroll sets the matching height. */
+const alertRowsInView = 8
+
 export function Dashboard() {
   const { data } = useWorkspace()
   const [alertFilter, setAlertFilter] = usePageState<AlertFilter>('dashboard:alerts', 'all')
@@ -150,7 +153,7 @@ export function Dashboard() {
             <SearchField className="stock-search" iconSize={14} value={search} onChange={setSearch} placeholder="Cari kode bearing" /></div>
           </div>
           {area !== allAreas && <div className="search-notice" role="status"><span>{area === noArea ? 'Bearing yang belum terhubung ke motor dengan area.' : <>Bearing yang dipakai motor di <strong>{area}</strong>. Bearing bisa dipakai di area lain juga; angka stok dan kekurangan untuk semua area.</>}</span><button type="button" className="link-button" onClick={() => setArea(allAreas)}>Semua area</button></div>}
-          <div className="table-scroll">
+          <div className="table-scroll stock-alert-scroll" key={`${alertFilter}|${area}|${search}`} role="region" aria-label="Daftar peringatan stok" tabIndex={0}>
             <table className="data-table stock-alert-table">
               <thead><tr><th>STATUS</th><th>KODE BEARING</th><th>NET STOCK</th><th>STOCK TARGET</th><th>KEKURANGAN / BELI</th><th>CAKUPAN TARGET</th></tr></thead>
               <tbody>
@@ -166,6 +169,7 @@ export function Dashboard() {
               </tbody>
             </table>
           </div>
+          {visibleAlerts.length > alertRowsInView && <p className="stock-alert-more">{visibleAlerts.length} bearing · gulir tabel untuk melihat semuanya</p>}
         </section>
 
         <section className="panel stock-chart-panel">
